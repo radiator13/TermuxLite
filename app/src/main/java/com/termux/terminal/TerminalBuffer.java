@@ -148,6 +148,14 @@ public final class TerminalBuffer {
         return mActiveTranscriptRows;
     }
 
+    public int getScreenRows() {
+        return mScreenRows;
+    }
+
+    public int getColumns() {
+        return mColumns;
+    }
+
     public int getActiveRows() {
         return mActiveTranscriptRows + mScreenRows;
     }

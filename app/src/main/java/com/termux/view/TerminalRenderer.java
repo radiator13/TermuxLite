@@ -75,7 +75,7 @@ public final class TerminalRenderer {
             canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
 
         final int activeTranscript = screen.getActiveTranscriptRows();
-        final int screenRows = screen.mScreenRows;
+        final int screenRows = screen.getScreenRows();
 
         // Clamp topRow safely within valid transcript bounds: [-activeTranscript, 0]
         final int clampedTopRow = Math.min(0, Math.max(-activeTranscript, topRow));
