@@ -75,16 +75,19 @@ public final class TerminalRenderer {
             canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
 
         final int activeTranscript = screen.getActiveTranscriptRows();
-        final int screenRows = mEmulator.mRows;
+        final int screenRows = screen.mScreenRows;
 
-        int startRow = topRow;
+        // Clamp topRow safely within valid transcript bounds: [-activeTranscript, 0]
+        final int clampedTopRow = Math.min(0, Math.max(-activeTranscript, topRow));
+
+        int startRow = clampedTopRow;
         float baseHeightOffset = mFontLineSpacingAndAscent + subRowOffsetPx;
-        if (subRowOffsetPx > 0.001f && (topRow - 1) >= -activeTranscript) {
-            startRow = topRow - 1;
+        if (subRowOffsetPx > 0.001f && (clampedTopRow - 1) >= -activeTranscript) {
+            startRow = clampedTopRow - 1;
             baseHeightOffset = mFontLineSpacingAndAscent - mFontLineSpacing + subRowOffsetPx;
         }
 
-        int endRow = topRow + screenRows;
+        int endRow = Math.min(screenRows, clampedTopRow + screenRows);
         if (subRowOffsetPx > 0.001f) {
             endRow = Math.min(endRow + 1, screenRows);
         }
@@ -92,6 +95,7 @@ public final class TerminalRenderer {
         float heightOffset = baseHeightOffset;
         for (int row = startRow; row < endRow; row++) {
             heightOffset += mFontLineSpacing;
+            if (row < -activeTranscript || row >= screenRows) continue;
 
             final int cursorX = (row == cursorRow && cursorVisible) ? cursorCol : -1;
             int selx1 = -1, selx2 = -1;
@@ -254,6 +258,11 @@ public final class TerminalRenderer {
 
             // The text alignment is the default Paint.Align.LEFT.
             canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mTextPaint);
+
+            if (bold) mTextPaint.setFakeBoldText(false);
+            if (underline) mTextPaint.setUnderlineText(false);
+            if (italic) mTextPaint.setTextSkewX(0.f);
+            if (strikeThrough) mTextPaint.setStrikeThruText(false);
         }
 
         if (savedMatrix) canvas.restore();

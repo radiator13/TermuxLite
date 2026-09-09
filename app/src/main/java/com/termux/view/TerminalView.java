@@ -515,6 +515,8 @@ public class TerminalView extends View {
      * @param textSize the new font size, in density-independent pixels.
      */
     public void setTextSize(int textSize) {
+        mTopRow = 0;
+        mSubRowOffsetPx = 0f;
         mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
         updateSize();
     }
@@ -993,6 +995,9 @@ public class TerminalView extends View {
         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
         int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
 
+        mTopRow = 0;
+        mSubRowOffsetPx = 0f;
+
         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
             mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
             mEmulator = mTermSession.getEmulator();
@@ -1005,8 +1010,8 @@ public class TerminalView extends View {
             mTopRow = 0;
             mSubRowOffsetPx = 0f;
             scrollTo(0, 0);
-            invalidate();
         }
+        invalidate();
     }
 
     @Override
@@ -1014,6 +1019,11 @@ public class TerminalView extends View {
         if (mEmulator == null) {
             canvas.drawColor(0XFF000000);
         } else {
+            // Keep topRow safe within the valid transcript range
+            int minTopRow = -mEmulator.getScreen().getActiveTranscriptRows();
+            if (mTopRow < minTopRow) mTopRow = minTopRow;
+            if (mTopRow > 0) mTopRow = 0;
+
             // render the terminal view and highlight any selected text
             int[] sel = mDefaultSelectors;
             if (mTextSelectionCursorController != null) {
@@ -1059,7 +1069,8 @@ public class TerminalView extends View {
     }
 
     public void setTopRow(int mTopRow) {
-        this.mTopRow = mTopRow;
+        int min = mEmulator == null ? 0 : -mEmulator.getScreen().getActiveTranscriptRows();
+        this.mTopRow = Math.min(0, Math.max(min, mTopRow));
         this.mSubRowOffsetPx = 0f;
     }
 

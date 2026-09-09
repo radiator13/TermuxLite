@@ -102,11 +102,16 @@ class TerminalScrollHost(context: Context) : FrameLayout(context) {
                 return false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                abortFling()
                 intercepting = false
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
-                if (ev.pointerCount > 1) return false
+                if (ev.pointerCount > 1) {
+                    abortFling()
+                    intercepting = false
+                    return false
+                }
                 if (terminal.isSelectingText) return false
                 val dx = ev.x - downX
                 val dy = ev.y - downY
@@ -181,9 +186,20 @@ class TerminalScrollHost(context: Context) : FrameLayout(context) {
                 lastY = event.y
                 return true
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                abortFling()
+                recycleTracker()
+                intercepting = false
+                return false
+            }
             MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount > 1) {
+                    abortFling()
+                    recycleTracker()
+                    intercepting = false
+                    return false
+                }
                 ensureTracker().addMovement(event)
-                if (event.pointerCount > 1) return true
                 val dy = lastY - event.y
                 lastY = event.y
                 applyScroll(event, dy)

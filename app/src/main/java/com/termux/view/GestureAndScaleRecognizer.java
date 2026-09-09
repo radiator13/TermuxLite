@@ -37,11 +37,13 @@ final class GestureAndScaleRecognizer {
         mGestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
+                if (mScaleDetector.isInProgress() || (e2 != null && e2.getPointerCount() > 1)) return true;
                 return mListener.onScroll(e2, dx, dy);
             }
 
             @Override
             public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
+                if (mScaleDetector.isInProgress() || (e2 != null && e2.getPointerCount() > 1)) return true;
                 return mListener.onFling(e2, velocityX, velocityY);
             }
 
@@ -89,8 +91,8 @@ final class GestureAndScaleRecognizer {
     }
 
     public void onTouchEvent(MotionEvent event) {
-        mGestureDetector.onTouchEvent(event);
         mScaleDetector.onTouchEvent(event);
+        mGestureDetector.onTouchEvent(event);
         switch (event.getAction()) {
             case MotionEvent.ACTION_DOWN:
                 isAfterLongPress = false;
