@@ -10,6 +10,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
@@ -17,6 +18,9 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
@@ -41,6 +45,7 @@ class TermuxLiteService : Service() {
     private val bootstrapCancel = AtomicBoolean(false)
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var lastBellAtMs = 0L
 
     val session: TerminalSession?
         get() = currentHolder()?.session
@@ -59,14 +64,15 @@ class TermuxLiteService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        val action = intent?.action
+        if (action == ACTION_STOP || action == ACTION_TERMUX_STOP) {
             requestFullStop()
             return START_NOT_STICKY
         }
         // A new start means the user wants the service alive. Clear a previous
         // stop that did not actually destroy this instance (still bound).
         stopping = false
-        when (intent?.action) {
+        when (action) {
             ACTION_NEW -> {
                 if (AppState.bootstrap is BootstrapState.Ready) {
                     createSession()
@@ -75,8 +81,8 @@ class TermuxLiteService : Service() {
                 }
             }
             ACTION_CYCLE -> cycleSession()
-            ACTION_WAKE_LOCK -> acquireWakeLock()
-            ACTION_WAKE_UNLOCK -> releaseWakeLock()
+            ACTION_WAKE_LOCK, ACTION_TERMUX_WAKE_LOCK -> acquireWakeLock()
+            ACTION_WAKE_UNLOCK, ACTION_TERMUX_WAKE_UNLOCK -> releaseWakeLock()
             else -> ensureBootstrapThenSession()
         }
         if (!stopping) {
@@ -200,11 +206,16 @@ class TermuxLiteService : Service() {
         publishSessions()
     }
 
-    fun cycleSession() {
+    fun cycleSession(delta: Int = 1) {
         if (holders.isEmpty()) return
         val idx = holders.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
-        val next = holders[(idx + 1) % holders.size]
-        switchSession(next.id)
+        val targetIdx = Math.floorMod(idx + delta, holders.size)
+        switchSession(holders[targetIdx].id)
+    }
+
+    fun switchToSessionIndex(index: Int) {
+        val holder = holders.getOrNull(index) ?: return
+        switchSession(holder.id)
     }
 
     fun restartLoginSession() {
@@ -269,10 +280,13 @@ class TermuxLiteService : Service() {
                 requestFullStop()
                 return@Runnable
             }
+            val wasCurrent = holder.id == currentId
             holders.remove(holder)
             holder.session.finishIfRunning()
-            val next = others.firstOrNull { it.session.isRunning } ?: others.first()
-            currentId = next.id
+            if (wasCurrent) {
+                val next = others.firstOrNull { it.session.isRunning } ?: others.first()
+                currentId = next.id
+            }
             attachCurrent()
             publishSessions()
         }
@@ -311,6 +325,7 @@ class TermuxLiteService : Service() {
 
         val env = arrayOf(
             "TERM=xterm-256color",
+            "COLORTERM=truecolor",
             "HOME=${Paths.GUEST_HOME}",
             "PREFIX=${Paths.GUEST_PREFIX}",
             "PATH=${Paths.GUEST_PREFIX}/bin",
@@ -319,6 +334,7 @@ class TermuxLiteService : Service() {
             "TERMUX_VERSION=${BuildConfig.VERSION_NAME}",
             "TERMUX_APP__PACKAGE_NAME=com.termux",
             "TERMUX_APP_PACKAGE_MANAGER=apt",
+            "TERMUX__USER_ID=${Process.myUid() / 100000}",
             "EXTERNAL_STORAGE=/sdcard"
         ) + AndroidEnv.sessionEnvExtras()
 
@@ -409,6 +425,7 @@ class TermuxLiteService : Service() {
 
     private fun requestFullStop() {
         stopping = true
+        bootstrapCancel.set(true)
         releaseWakeLock()
         holders.forEach { it.session.finishIfRunning() }
         holders.clear()
@@ -482,7 +499,13 @@ class TermuxLiteService : Service() {
             pasteFromClipboard(session)
         }
 
-        override fun onBell(session: TerminalSession) {}
+        override fun onBell(session: TerminalSession) {
+            if (session !== this@TermuxLiteService.session) return
+            val now = SystemClock.uptimeMillis()
+            if (now - lastBellAtMs < 150L) return
+            lastBellAtMs = now
+            terminalView?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
         override fun onColorsChanged(changedSession: TerminalSession) {
             val view = if (changedSession === session) terminalView else null
             TermThemes.lock(changedSession, view)
@@ -554,11 +577,14 @@ class TermuxLiteService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .setShowWhen(false)
-            .addAction(android.R.drawable.ic_menu_add, "New", newSession)
-            .addAction(wakeIcon, wakeLabel, wakeAction)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Exit", exit)
+            .addAction(notificationAction(android.R.drawable.ic_menu_add, "New", newSession))
+            .addAction(notificationAction(wakeIcon, wakeLabel, wakeAction))
+            .addAction(notificationAction(android.R.drawable.ic_menu_close_clear_cancel, "Exit", exit))
             .build()
     }
+
+    private fun notificationAction(iconRes: Int, label: String, intent: PendingIntent): Notification.Action =
+        Notification.Action.Builder(Icon.createWithResource(this, iconRes), label, intent).build()
 
     private fun pendingFlags(): Int =
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -575,6 +601,9 @@ class TermuxLiteService : Service() {
         const val ACTION_CYCLE = "com.termux.lite.CYCLE_SESSION"
         const val ACTION_WAKE_LOCK = "com.termux.lite.WAKE_LOCK"
         const val ACTION_WAKE_UNLOCK = "com.termux.lite.WAKE_UNLOCK"
+        const val ACTION_TERMUX_STOP = "com.termux.service_stop"
+        const val ACTION_TERMUX_WAKE_LOCK = "com.termux.service_wake_lock"
+        const val ACTION_TERMUX_WAKE_UNLOCK = "com.termux.service_wake_unlock"
         const val CHANNEL_ID = "termuxlite-session"
         const val NOTIF_ID = 1
         const val TRANSCRIPT_ROWS = 5000

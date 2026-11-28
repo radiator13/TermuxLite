@@ -64,6 +64,10 @@
             android:grantUriPermissions="true" />
 
         <service
+            android:name="com.termux.app.TermuxService"
+            android:exported="false" />
+
+        <service
             android:name=".TermuxLiteService"
             android:exported="false"
             android:stopWithTask="false"
