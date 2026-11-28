@@ -212,11 +212,14 @@ public class TextSelectionCursorController implements CursorController {
     public void updatePosition(TextSelectionHandleView handle, int x, int y) {
         TerminalBuffer screen = terminalView.mEmulator.getScreen();
         final int scrollRows = screen.getActiveRows() - terminalView.mEmulator.mRows;
+        final int maxCol = Math.max(0, terminalView.mEmulator.mColumns - 1);
         if (handle == mStartHandle) {
             mSelX1 = terminalView.getCursorX(x);
             mSelY1 = terminalView.getCursorY(y);
             if (mSelX1 < 0) {
                 mSelX1 = 0;
+            } else if (mSelX1 > maxCol) {
+                mSelX1 = maxCol;
             }
 
             if (mSelY1 < -scrollRows) {
@@ -259,6 +262,8 @@ public class TextSelectionCursorController implements CursorController {
             mSelY2 = terminalView.getCursorY(y);
             if (mSelX2 < 0) {
                 mSelX2 = 0;
+            } else if (mSelX2 > maxCol) {
+                mSelX2 = maxCol;
             }
 
             if (mSelY2 < -scrollRows) {

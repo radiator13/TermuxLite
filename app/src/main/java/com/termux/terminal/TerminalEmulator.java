@@ -2587,16 +2587,35 @@ public final class TerminalEmulator {
 
     /** If DECSET 2004 is set, prefix paste with "\033[200~" and suffix with "\033[201~". */
     public void paste(String text) {
-        // First: Always remove escape key and C1 control characters [0x80,0x9F]:
-        text = text.replaceAll("(\u001B|[\u0080-\u009F])", "");
-        // Second: Replace all newlines (\n) or CRLF (\r\n) with carriage returns (\r).
-        text = text.replaceAll("\r?\n", "\r");
+        if (text == null || text.isEmpty()) return;
+        // Strip ESC and C1 controls [0x80, 0x9F] and normalize \r?\n -> \r in one linear pass.
+        StringBuilder sanitized = new StringBuilder(text.length());
+        boolean prevWasCR = false;
+        for (int i = 0, len = text.length(); i < len; i++) {
+            char c = text.charAt(i);
+            if (c == '\u001B' || (c >= '\u0080' && c <= '\u009F')) {
+                continue;
+            }
+            if (c == '\r') {
+                sanitized.append('\r');
+                prevWasCR = true;
+            } else if (c == '\n') {
+                if (!prevWasCR) sanitized.append('\r');
+                prevWasCR = false;
+            } else {
+                sanitized.append(c);
+                prevWasCR = false;
+            }
+        }
+        String payload = sanitized.toString();
 
-        // Then: Implement bracketed paste mode if enabled:
+        // Implement bracketed paste mode in a single atomic write so keystrokes cannot interleave.
         boolean bracketed = isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE);
-        if (bracketed) mSession.write("\033[200~");
-        mSession.write(text);
-        if (bracketed) mSession.write("\033[201~");
+        if (bracketed) {
+            mSession.write("\033[200~" + payload + "\033[201~");
+        } else if (!payload.isEmpty()) {
+            mSession.write(payload);
+        }
     }
 
     /** http://www.vt100.net/docs/vt510-rm/DECSC */

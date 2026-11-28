@@ -66,9 +66,12 @@ public final class TerminalBuffer {
 
         for (int row = selY1; row <= selY2; row++) {
             int x1 = (row == selY1) ? selX1 : 0;
+            if (x1 < 0) x1 = 0;
+            if (x1 > columns) x1 = columns;
             int x2;
             if (row == selY2) {
                 x2 = selX2 + 1;
+                if (x2 < x1) x2 = x1;
                 if (x2 > columns) x2 = columns;
             } else {
                 x2 = columns;

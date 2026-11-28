@@ -3,13 +3,21 @@ package com.termux.terminal;
 /** A circular byte buffer allowing one producer and one consumer thread. */
 final class ByteQueue {
 
-    private final byte[] mBuffer;
+    private static final int MAX_GROWABLE_CAPACITY = 16 * 1024 * 1024;
+
+    private byte[] mBuffer;
     private int mHead;
     private int mStoredBytes;
     private boolean mOpen = true;
+    private final boolean mGrowable;
 
     public ByteQueue(int size) {
+        this(size, false);
+    }
+
+    public ByteQueue(int size, boolean growable) {
         mBuffer = new byte[size];
+        mGrowable = growable;
     }
 
     public synchronized void close() {
@@ -63,9 +71,24 @@ final class ByteQueue {
             throw new IllegalArgumentException("length <= 0");
         }
 
-        final int bufferLength = mBuffer.length;
-
         synchronized (this) {
+            if (mGrowable && mOpen && mStoredBytes + lengthToWrite > mBuffer.length && mBuffer.length < MAX_GROWABLE_CAPACITY) {
+                int target = Math.min(MAX_GROWABLE_CAPACITY, Math.max(mBuffer.length * 2, mStoredBytes + lengthToWrite));
+                if (target > mBuffer.length) {
+                    byte[] grown = new byte[target];
+                    if (mStoredBytes > 0) {
+                        int firstRun = Math.min(mBuffer.length - mHead, mStoredBytes);
+                        System.arraycopy(mBuffer, mHead, grown, 0, firstRun);
+                        int secondRun = mStoredBytes - firstRun;
+                        if (secondRun > 0) {
+                            System.arraycopy(mBuffer, 0, grown, firstRun, secondRun);
+                        }
+                    }
+                    mBuffer = grown;
+                    mHead = 0;
+                }
+            }
+            int bufferLength = mBuffer.length;
             while (lengthToWrite > 0) {
                 while (bufferLength == mStoredBytes && mOpen) {
                     try {

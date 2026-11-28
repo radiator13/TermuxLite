@@ -132,11 +132,21 @@ class TermuxLiteService : Service() {
     }
 
     fun pasteClipboard() {
-        val current = session ?: return
+        pasteFromClipboard(session)
+    }
+
+    private fun pasteFromClipboard(target: TerminalSession?) {
+        if (target == null) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = cm.primaryClip
         if (clip != null && clip.itemCount > 0) {
-            current.write(clip.getItemAt(0).coerceToText(this).toString())
+            val text = clip.getItemAt(0).coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() } ?: return
+            val emulator = target.emulator
+            if (emulator != null) {
+                emulator.paste(text)
+            } else {
+                target.write(text)
+            }
         }
     }
 
@@ -430,9 +440,14 @@ class TermuxLiteService : Service() {
             if (changedSession !== session) return
             val tv = terminalView ?: return
             // Stock Termux snaps back to the live row on any output. Keep the
-            // user where they scrolled until they fling/drag back to bottom.
+            // user where they scrolled until they fling/drag back to bottom,
+            // while keeping active text selection coordinates synchronized.
             if (tv.topRow != 0) {
-                tv.invalidate()
+                if (tv.isSelectingText) {
+                    tv.onScreenUpdated(true)
+                } else {
+                    tv.invalidate()
+                }
             } else {
                 tv.onScreenUpdated()
             }
@@ -457,16 +472,14 @@ class TermuxLiteService : Service() {
 
         override fun onCopyTextToClipboard(session: TerminalSession, text: String) {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("terminal", text))
+            try {
+                cm.setPrimaryClip(ClipData.newPlainText("terminal", text))
+            } catch (_: RuntimeException) {
+            }
         }
 
         override fun onPasteTextFromClipboard(session: TerminalSession?) {
-            if (session == null) return
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = cm.primaryClip
-            if (clip != null && clip.itemCount > 0) {
-                session.write(clip.getItemAt(0).coerceToText(this@TermuxLiteService).toString())
-            }
+            pasteFromClipboard(session)
         }
 
         override fun onBell(session: TerminalSession) {}

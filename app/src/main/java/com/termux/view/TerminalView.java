@@ -378,9 +378,26 @@ public class TerminalView extends View {
                 return super.deleteSurroundingText(leftLength, rightLength);
             }
 
+            private boolean shouldRouteAsPaste(CharSequence text) {
+                int len = text.length();
+                if (len <= 1) return false;
+                if (len > 64) return true;
+                for (int i = 0; i < len; i++) {
+                    char c = text.charAt(i);
+                    if (c == '\n' || c == '\r' || c == '\t' || c == '\u001B') {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
             void sendTextToTerminal(CharSequence text) {
                 stopTextSelectionMode();
                 final int textLengthInChars = text.length();
+                if (mEmulator != null && shouldRouteAsPaste(text)) {
+                    mEmulator.paste(text.toString());
+                    return;
+                }
                 for (int i = 0; i < textLengthInChars; i++) {
                     char firstChar = text.charAt(i);
                     int codePoint;
