@@ -9,6 +9,7 @@
 -keep class com.termux.lite.** { *; }
 -keep class com.termux.app.TermuxOpenReceiver { *; }
 -keep class com.termux.app.TermuxOpenReceiver$ContentProvider { *; }
+-keep class com.termux.app.TermuxService { *; }
 
 -dontwarn com.termux.terminal.**
 -dontwarn com.termux.view.**

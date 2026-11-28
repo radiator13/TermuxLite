@@ -92,10 +92,13 @@ public class TextSelectionCursorController implements CursorController {
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
         int[] columnAndRow = terminalView.getColumnAndRow(event, true);
-        mSelX1 = mSelX2 = columnAndRow[0];
-        mSelY1 = mSelY2 = columnAndRow[1];
-
         TerminalBuffer screen = terminalView.mEmulator.getScreen();
+        int maxCol = Math.max(0, terminalView.mEmulator.mColumns - 1);
+        int minRow = -screen.getActiveTranscriptRows();
+        int maxRow = Math.max(0, terminalView.mEmulator.mRows - 1);
+        mSelX1 = mSelX2 = Math.max(0, Math.min(maxCol, columnAndRow[0]));
+        mSelY1 = mSelY2 = Math.max(minRow, Math.min(maxRow, columnAndRow[1]));
+
         if (!" ".equals(screen.getSelectedText(mSelX1, mSelY1, mSelX1, mSelY1))) {
             // Selecting something other than whitespace. Expand to word.
             while (mSelX1 > 0 && !"".equals(screen.getSelectedText(mSelX1 - 1, mSelY1, mSelX1 - 1, mSelY1))) {
