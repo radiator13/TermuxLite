@@ -49,8 +49,20 @@ public class TerminalTest extends TerminalTestCase {
 		assertFalse(mTerminal.isMouseTrackingActive());
 		enterString("\033[?1000h");
 		assertTrue(mTerminal.isMouseTrackingActive());
+		enterString("\033[?1000l");
+		assertFalse(mTerminal.isMouseTrackingActive());
 
-		enterString("\033[?1006h");
+		enterString("\033[?1003h");
+		assertTrue(mTerminal.isMouseTrackingActive());
+		enterString("\033[?1003l");
+		assertFalse(mTerminal.isMouseTrackingActive());
+
+		enterString("\033[?1000h\033[?1003h");
+		assertTrue(mTerminal.isMouseTrackingActive());
+		enterString("\033[?1003l");
+		assertFalse(mTerminal.isMouseTrackingActive());
+
+		enterString("\033[?1000h\033[?1006h");
 		mTerminal.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, 3, 4, true);
 		assertEquals("\033[<0;3;4M", mOutput.getOutputAndClear());
 		mTerminal.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, 3, 4, false);
