@@ -662,10 +662,13 @@ fun TermuxLiteApp(
         }
     }
 
+    val drawerGesturesEnabled =
+        !drawerState.isClosed || drawerState.targetValue == DrawerValue.Open
     ModalNavigationDrawer(
         drawerState = drawerState,
-        // Drawer drag fights terminal vertical scroll and makes it jitter.
-        gesturesEnabled = false,
+        // Enable drawer gestures while open so swipe-to-close works without
+        // fighting terminal vertical scroll when the drawer is closed.
+        gesturesEnabled = drawerGesturesEnabled,
         drawerContent = {
             SessionDrawer(
                 theme = theme,
