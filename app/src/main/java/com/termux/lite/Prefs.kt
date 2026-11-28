@@ -10,6 +10,7 @@ object Prefs {
     const val KEY_FONT = "font_id"
     const val KEY_EXTRA_KEYS = "extra_keys"
     const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+    const val KEY_VOLUME_UP_CTRL = "volume_up_ctrl"
 
     const val DEFAULT_TEXT_SIZE = 14
     const val MIN_TEXT_SIZE = 6
@@ -51,5 +52,11 @@ object Prefs {
         get() = sp.getBoolean(KEY_KEEP_SCREEN_ON, false)
         set(value) {
             sp.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
+        }
+
+    var volumeUpCtrl: Boolean
+        get() = sp.getBoolean(KEY_VOLUME_UP_CTRL, false)
+        set(value) {
+            sp.edit().putBoolean(KEY_VOLUME_UP_CTRL, value).apply()
         }
 }

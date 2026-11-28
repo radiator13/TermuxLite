@@ -38,11 +38,13 @@ fun SettingsScreen(
     fontId: String,
     extraKeys: Boolean,
     keepScreenOn: Boolean,
+    volumeUpCtrl: Boolean,
     onTheme: (TerminalTheme) -> Unit,
     onFontSize: (Int) -> Unit,
     onFont: (TerminalFont) -> Unit,
     onExtraKeys: (Boolean) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
+    onVolumeUpCtrl: (Boolean) -> Unit,
     onClose: () -> Unit,
     onOpenUrl: ((String) -> Unit)? = null
 ) {
@@ -99,6 +101,7 @@ fun SettingsScreen(
             )
             ToggleRow(theme, "Extra keys", extraKeys, onExtraKeys)
             ToggleRow(theme, "Keep screen on", keepScreenOn, onKeepScreenOn)
+            ToggleRow(theme, "Volume up as Ctrl", volumeUpCtrl, onVolumeUpCtrl)
 
             Spacer(modifier = Modifier.height(16.dp))
             SectionTitle(theme, "About")
