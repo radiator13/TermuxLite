@@ -46,6 +46,8 @@ class TermuxLiteService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var lastBellAtMs = 0L
+    private var lastNotifRunning = -1
+    private var lastNotifWakeHeld = false
 
     val session: TerminalSession?
         get() = currentHolder()?.session
@@ -60,7 +62,7 @@ class TermuxLiteService : Service() {
         AppState.loadFromPrefs()
         paths = Paths(this)
         createChannel()
-        startForeground(NOTIF_ID, buildNotification())
+        postNotification(0)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,7 +88,7 @@ class TermuxLiteService : Service() {
             else -> ensureBootstrapThenSession()
         }
         if (!stopping) {
-            startForeground(NOTIF_ID, buildNotification())
+            postNotification()
         }
         return START_NOT_STICKY
     }
@@ -396,6 +398,15 @@ class TermuxLiteService : Service() {
             )
         }
         if (stopping) return
+        val wakeHeld = isWakeLockHeld()
+        if (runningCount != lastNotifRunning || wakeHeld != lastNotifWakeHeld) {
+            postNotification(runningCount)
+        }
+    }
+
+    private fun postNotification(runningCount: Int = holders.count { it.session.isRunning }) {
+        lastNotifRunning = runningCount
+        lastNotifWakeHeld = isWakeLockHeld()
         startForeground(NOTIF_ID, buildNotification(runningCount))
     }
 
@@ -425,6 +436,8 @@ class TermuxLiteService : Service() {
 
     private fun requestFullStop() {
         stopping = true
+        lastNotifRunning = -1
+        lastNotifWakeHeld = false
         bootstrapCancel.set(true)
         releaseWakeLock()
         holders.forEach { it.session.finishIfRunning() }

@@ -22,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -182,9 +183,9 @@ private fun FontGrid(
             ) {
                 pair.forEach { item ->
                     val selected = item.id == currentId
-                    val family = FontFamily(
-                        typeface = TermFonts.typeface(context, item.id)
-                    )
+                    val family = remember(item.id) {
+                        FontFamily(typeface = TermFonts.typeface(context, item.id))
+                    }
                     val shape = RoundedCornerShape(6.dp)
                     Column(
                         modifier = Modifier

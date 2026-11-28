@@ -107,14 +107,18 @@ object AndroidEnv {
         inheritedVar("DEX2OATBOOTCLASSPATH")
             ?: CORE_JARS.filter { File(it).isFile }.joinToString(":")
 
+    private val cachedExtras: Array<String> by lazy {
+        arrayOf(
+            "ANDROID_DATA=/data",
+            "ANDROID_ROOT=/system",
+            "ANDROID_ART_ROOT=$ART_APEX",
+            "ANDROID_I18N_ROOT=$I18N_APEX",
+            "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata",
+            "BOOTCLASSPATH=${bootClasspath()}",
+            "DEX2OATBOOTCLASSPATH=${dex2oatBootClasspath()}"
+        )
+    }
+
     /** Extra env entries merged into every new terminal session. */
-    fun sessionEnvExtras(): Array<String> = arrayOf(
-        "ANDROID_DATA=/data",
-        "ANDROID_ROOT=/system",
-        "ANDROID_ART_ROOT=$ART_APEX",
-        "ANDROID_I18N_ROOT=$I18N_APEX",
-        "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata",
-        "BOOTCLASSPATH=${bootClasspath()}",
-        "DEX2OATBOOTCLASSPATH=${dex2oatBootClasspath()}"
-    )
+    fun sessionEnvExtras(): Array<String> = cachedExtras
 }

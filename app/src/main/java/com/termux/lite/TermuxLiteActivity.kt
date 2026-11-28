@@ -42,7 +42,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -686,7 +685,7 @@ fun TermuxLiteApp(
             .collect { AppState.drawerOpen = it }
     }
 
-    SideEffect {
+    LaunchedEffect(theme.id) {
         val window = activity.window
         window.statusBarColor = theme.chromeColor.toArgb()
         window.navigationBarColor = theme.chromeColor.toArgb()
