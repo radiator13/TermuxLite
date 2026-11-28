@@ -10,11 +10,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
@@ -37,6 +39,8 @@ class TermuxLiteService : Service() {
     private var stopping = false
     private var bootstrapStarted = false
     private val bootstrapCancel = AtomicBoolean(false)
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     val session: TerminalSession?
         get() = currentHolder()?.session
@@ -62,7 +66,6 @@ class TermuxLiteService : Service() {
         // A new start means the user wants the service alive. Clear a previous
         // stop that did not actually destroy this instance (still bound).
         stopping = false
-        startForeground(NOTIF_ID, buildNotification())
         when (intent?.action) {
             ACTION_NEW -> {
                 if (AppState.bootstrap is BootstrapState.Ready) {
@@ -72,7 +75,12 @@ class TermuxLiteService : Service() {
                 }
             }
             ACTION_CYCLE -> cycleSession()
+            ACTION_WAKE_LOCK -> acquireWakeLock()
+            ACTION_WAKE_UNLOCK -> releaseWakeLock()
             else -> ensureBootstrapThenSession()
+        }
+        if (!stopping) {
+            startForeground(NOTIF_ID, buildNotification())
         }
         return START_NOT_STICKY
     }
@@ -81,6 +89,7 @@ class TermuxLiteService : Service() {
 
     override fun onDestroy() {
         stopping = true
+        releaseWakeLock()
         holders.forEach { it.session.finishIfRunning() }
         holders.clear()
         currentId = -1
@@ -129,6 +138,50 @@ class TermuxLiteService : Service() {
         if (clip != null && clip.itemCount > 0) {
             current.write(clip.getItemAt(0).coerceToText(this).toString())
         }
+    }
+
+    private fun isWakeLockHeld(): Boolean = wakeLock?.isHeld == true
+
+    @Suppress("DEPRECATION")
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.termux.lite:wakelock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            wakeLock?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Exception) {
+        }
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null && wifiLock == null) {
+                val mode = if (Build.VERSION.SDK_INT >= 29) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "com.termux.lite:wifilock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            wifiLock?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+        try {
+            wifiLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        }
+        wifiLock = null
     }
 
     fun renameSession(id: Int, name: String) {
@@ -346,6 +399,7 @@ class TermuxLiteService : Service() {
 
     private fun requestFullStop() {
         stopping = true
+        releaseWakeLock()
         holders.forEach { it.session.finishIfRunning() }
         holders.clear()
         currentId = -1
@@ -453,7 +507,7 @@ class TermuxLiteService : Service() {
             ),
             pendingFlags()
         )
-        val stop = PendingIntent.getService(
+        val exit = PendingIntent.getService(
             this, 1,
             Intent(this, TermuxLiteService::class.java).setAction(ACTION_STOP),
             pendingFlags()
@@ -463,25 +517,33 @@ class TermuxLiteService : Service() {
             Intent(this, TermuxLiteService::class.java).setAction(ACTION_NEW),
             pendingFlags()
         )
-        val cycle = PendingIntent.getService(
-            this, 3,
-            Intent(this, TermuxLiteService::class.java).setAction(ACTION_CYCLE),
+        val wakeHeld = isWakeLockHeld()
+        val wakeIntent = Intent(this, TermuxLiteService::class.java)
+            .setAction(if (wakeHeld) ACTION_WAKE_UNLOCK else ACTION_WAKE_LOCK)
+        val wakeAction = PendingIntent.getService(
+            this,
+            if (wakeHeld) 5 else 4,
+            wakeIntent,
             pendingFlags()
         )
-        val text = when (runningCount) {
+        val baseText = when (runningCount) {
             0 -> "no running sessions"
             1 -> "1 session running"
             else -> "$runningCount sessions running"
         }
+        val text = if (wakeHeld) "$baseText (wake lock held)" else baseText
+        val wakeLabel = if (wakeHeld) "Release wakelock" else "Acquire wakelock"
+        val wakeIcon = if (wakeHeld) android.R.drawable.ic_lock_lock else android.R.drawable.ic_lock_idle_lock
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("TermuxLite")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_notify_more)
             .setContentIntent(open)
             .setOngoing(true)
+            .setShowWhen(false)
             .addAction(android.R.drawable.ic_menu_add, "New", newSession)
-            .addAction(android.R.drawable.ic_media_next, "Next", cycle)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop)
+            .addAction(wakeIcon, wakeLabel, wakeAction)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Exit", exit)
             .build()
     }
 
@@ -498,6 +560,8 @@ class TermuxLiteService : Service() {
         const val ACTION_STOP = "com.termux.lite.STOP"
         const val ACTION_NEW = "com.termux.lite.NEW_SESSION"
         const val ACTION_CYCLE = "com.termux.lite.CYCLE_SESSION"
+        const val ACTION_WAKE_LOCK = "com.termux.lite.WAKE_LOCK"
+        const val ACTION_WAKE_UNLOCK = "com.termux.lite.WAKE_UNLOCK"
         const val CHANNEL_ID = "termuxlite-session"
         const val NOTIF_ID = 1
         const val TRANSCRIPT_ROWS = 5000
