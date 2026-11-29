@@ -4,5 +4,6 @@
     <string name="shared_user_label">Termux user</string>
     <string name="paste_text">Paste</string>
     <string name="copy_text">Copy</string>
+    <string name="copy_single_line">Copy 1-line</string>
     <string name="text_selection_more">More…</string>
 </resources>

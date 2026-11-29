@@ -23,6 +23,7 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
+import com.termux.terminal.TerminalTextUtils
 import com.termux.view.TerminalView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -102,6 +103,7 @@ class TermuxLiteService : Service() {
         holders.clear()
         currentId = -1
         AppState.sessions = emptyList()
+        AppState.pendingPaste = null
         terminalView = null
         worker.shutdownNow()
         super.onDestroy()
@@ -125,6 +127,7 @@ class TermuxLiteService : Service() {
 
     fun detachView(tv: TerminalView?) {
         if (tv == null || terminalView !== tv) return
+        AppState.pendingPaste = null
         terminalView = null
     }
 
@@ -143,18 +146,50 @@ class TermuxLiteService : Service() {
         pasteFromClipboard(session)
     }
 
+    fun handlePasteText(target: TerminalSession?, text: String): Boolean {
+        if (target == null || text.isEmpty()) return false
+        val emulator = target.emulator
+        if (AppState.confirmMultilinePaste &&
+            terminalView != null &&
+            target === session &&
+            emulator != null &&
+            (text.contains('\n') || text.contains('\r'))
+        ) {
+            AppState.pendingPaste = PendingPaste(
+                text = text,
+                lineCount = TerminalTextUtils.countLines(text),
+                preview = TerminalTextUtils.buildPastePreview(text, 4, 120),
+                hasUnclosedQuote = TerminalTextUtils.hasLineBreakInsideQuote(text)
+            )
+            return true
+        }
+        commitPasteText(target, text)
+        return true
+    }
+
+    fun commitPaste(text: String) {
+        val target = session
+        AppState.pendingPaste = null
+        commitPasteText(target, text)
+    }
+
+    private fun commitPasteText(target: TerminalSession?, text: String) {
+        if (target == null || text.isEmpty()) return
+        val emulator = target.emulator
+        if (emulator != null) {
+            emulator.paste(text)
+        } else {
+            target.write(text)
+        }
+    }
+
     private fun pasteFromClipboard(target: TerminalSession?) {
         if (target == null) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = cm.primaryClip
         if (clip != null && clip.itemCount > 0) {
             val text = clip.getItemAt(0).coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() } ?: return
-            val emulator = target.emulator
-            if (emulator != null) {
-                emulator.paste(text)
-            } else {
-                target.write(text)
-            }
+            handlePasteText(target, text)
         }
     }
 
@@ -247,6 +282,7 @@ class TermuxLiteService : Service() {
 
     fun switchSession(id: Int) {
         if (holders.none { it.id == id }) return
+        if (currentId != id) AppState.pendingPaste = null
         currentId = id
         attachCurrent()
         publishSessions()
@@ -256,6 +292,7 @@ class TermuxLiteService : Service() {
         if (stopping) return
         val holder = holders.find { it.id == id } ?: return
         val wasCurrent = holder.id == currentId
+        if (wasCurrent) AppState.pendingPaste = null
         holders.remove(holder)
         holder.session.finishIfRunning()
         if (holders.isEmpty()) {
@@ -283,6 +320,7 @@ class TermuxLiteService : Service() {
                 return@Runnable
             }
             val wasCurrent = holder.id == currentId
+            if (wasCurrent) AppState.pendingPaste = null
             holders.remove(holder)
             holder.session.finishIfRunning()
             if (wasCurrent) {
@@ -471,13 +509,9 @@ class TermuxLiteService : Service() {
             val tv = terminalView ?: return
             // Stock Termux snaps back to the live row on any output. Keep the
             // user where they scrolled until they fling/drag back to bottom,
-            // while keeping active text selection coordinates synchronized.
-            if (tv.topRow != 0) {
-                if (tv.isSelectingText) {
-                    tv.onScreenUpdated(true)
-                } else {
-                    tv.invalidate()
-                }
+            // while clamping out-of-range scroll offsets and keeping selection synced.
+            if (tv.topRow != 0 || tv.subRowOffsetPx > 0f) {
+                tv.onScreenUpdated(true)
             } else {
                 tv.onScreenUpdated()
             }

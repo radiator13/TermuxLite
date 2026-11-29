@@ -32,6 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val CardShape = RoundedCornerShape(6.dp)
+private val SwatchDotShape = RoundedCornerShape(2.dp)
+
 @Composable
 fun SettingsScreen(
     theme: TerminalTheme,
@@ -40,12 +43,14 @@ fun SettingsScreen(
     extraKeys: Boolean,
     keepScreenOn: Boolean,
     volumeUpCtrl: Boolean,
+    confirmMultilinePaste: Boolean,
     onTheme: (TerminalTheme) -> Unit,
     onFontSize: (Int) -> Unit,
     onFont: (TerminalFont) -> Unit,
     onExtraKeys: (Boolean) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     onVolumeUpCtrl: (Boolean) -> Unit,
+    onConfirmMultilinePaste: (Boolean) -> Unit,
     onClose: () -> Unit,
     onOpenUrl: ((String) -> Unit)? = null
 ) {
@@ -103,6 +108,7 @@ fun SettingsScreen(
             ToggleRow(theme, "Extra keys", extraKeys, onExtraKeys)
             ToggleRow(theme, "Keep screen on", keepScreenOn, onKeepScreenOn)
             ToggleRow(theme, "Volume up as Ctrl", volumeUpCtrl, onVolumeUpCtrl)
+            ToggleRow(theme, "Confirm multi-line paste", confirmMultilinePaste, onConfirmMultilinePaste)
 
             Spacer(modifier = Modifier.height(16.dp))
             SectionTitle(theme, "About")
@@ -110,7 +116,7 @@ fun SettingsScreen(
             LabeledValue(theme, "Tagline", "Termux, but lite")
             LabeledValue(theme, "Architecture", "arm64-v8a (aarch64)")
             LabeledValue(theme, "UI Framework", "100% Jetpack Compose")
-            LabeledValue(theme, "Codebase", "~4.0k SLOC")
+            LabeledValue(theme, "Runtime", "Kotlin + Java + Rust")
             LabeledValue(theme, "License", "GNU GPLv3")
 
             if (onOpenUrl != null) {
@@ -118,7 +124,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CardShape)
                         .background(theme.keyColor)
                         .clickable { onOpenUrl("https://github.com/radiator13/TermuxLite") }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -174,7 +180,7 @@ private fun FontGrid(
     onFont: (TerminalFont) -> Unit
 ) {
     val context = LocalContext.current
-    val rows = TermFonts.all.chunked(2)
+    val rows = remember { TermFonts.all.chunked(2) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { pair ->
             Row(
@@ -186,16 +192,15 @@ private fun FontGrid(
                     val family = remember(item.id) {
                         FontFamily(typeface = TermFonts.typeface(context, item.id))
                     }
-                    val shape = RoundedCornerShape(6.dp)
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(shape)
+                            .clip(CardShape)
                             .background(theme.keyColor)
                             .border(
                                 width = if (selected) 2.dp else 1.dp,
                                 color = if (selected) theme.accentColor else theme.fgColor.copy(alpha = 0.35f),
-                                shape = shape
+                                shape = CardShape
                             )
                             .clickable { onFont(item) }
                             .padding(10.dp)
@@ -226,7 +231,7 @@ private fun FontGrid(
 
 @Composable
 private fun ThemeGrid(current: TerminalTheme, onTheme: (TerminalTheme) -> Unit) {
-    val rows = TermThemes.all.chunked(2)
+    val rows = remember { TermThemes.all.chunked(2) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { pair ->
             Row(
@@ -256,15 +261,14 @@ private fun ThemeSwatch(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(6.dp)
     Column(
         modifier = modifier
-            .clip(shape)
+            .clip(CardShape)
             .background(theme.bgColor)
             .border(
                 width = if (selected) 2.dp else 1.dp,
                 color = if (selected) theme.accentColor else theme.fgColor.copy(alpha = 0.35f),
-                shape = shape
+                shape = CardShape
             )
             .clickable(onClick = onClick)
             .padding(10.dp)
@@ -274,7 +278,7 @@ private fun ThemeSwatch(
                 Box(
                     modifier = Modifier
                         .size(12.dp)
-                        .background(color(c), RoundedCornerShape(2.dp))
+                        .background(color(c), SwatchDotShape)
                 )
             }
         }

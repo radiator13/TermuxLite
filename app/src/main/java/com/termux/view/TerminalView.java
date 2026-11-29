@@ -395,7 +395,10 @@ public class TerminalView extends View {
                 stopTextSelectionMode();
                 final int textLengthInChars = text.length();
                 if (mEmulator != null && shouldRouteAsPaste(text)) {
-                    mEmulator.paste(text.toString());
+                    String pasteString = text.toString();
+                    if (mClient == null || !mClient.onPasteText(pasteString)) {
+                        mEmulator.paste(pasteString);
+                    }
                     return;
                 }
                 for (int i = 0; i < textLengthInChars; i++) {
@@ -477,7 +480,10 @@ public class TerminalView extends View {
         if (mEmulator == null) return;
 
         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
-        if (mTopRow < -rowsInHistory) mTopRow = -rowsInHistory;
+        if (mTopRow < -rowsInHistory) {
+            mTopRow = -rowsInHistory;
+            if (rowsInHistory == 0) mSubRowOffsetPx = 0f;
+        }
 
         if (isSelectingText() || mEmulator.isAutoScrollDisabled()) {
 
