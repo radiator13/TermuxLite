@@ -22,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private val CardShape = RoundedCornerShape(6.dp)
+private val SwatchDotShape = RoundedCornerShape(2.dp)
+
 @Composable
 fun SettingsScreen(
     theme: TerminalTheme,
@@ -38,11 +42,13 @@ fun SettingsScreen(
     fontId: String,
     extraKeys: Boolean,
     keepScreenOn: Boolean,
+    volumeUpCtrl: Boolean,
     onTheme: (TerminalTheme) -> Unit,
     onFontSize: (Int) -> Unit,
     onFont: (TerminalFont) -> Unit,
     onExtraKeys: (Boolean) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
+    onVolumeUpCtrl: (Boolean) -> Unit,
     onClose: () -> Unit,
     onOpenUrl: ((String) -> Unit)? = null
 ) {
@@ -99,6 +105,7 @@ fun SettingsScreen(
             )
             ToggleRow(theme, "Extra keys", extraKeys, onExtraKeys)
             ToggleRow(theme, "Keep screen on", keepScreenOn, onKeepScreenOn)
+            ToggleRow(theme, "Volume up as Ctrl", volumeUpCtrl, onVolumeUpCtrl)
 
             Spacer(modifier = Modifier.height(16.dp))
             SectionTitle(theme, "About")
@@ -106,7 +113,7 @@ fun SettingsScreen(
             LabeledValue(theme, "Tagline", "Termux, but lite")
             LabeledValue(theme, "Architecture", "arm64-v8a (aarch64)")
             LabeledValue(theme, "UI Framework", "100% Jetpack Compose")
-            LabeledValue(theme, "Codebase", "~4.0k SLOC")
+            LabeledValue(theme, "Runtime", "Kotlin + Java + Rust")
             LabeledValue(theme, "License", "GNU GPLv3")
 
             if (onOpenUrl != null) {
@@ -114,7 +121,7 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CardShape)
                         .background(theme.keyColor)
                         .clickable { onOpenUrl("https://github.com/radiator13/TermuxLite") }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -170,7 +177,7 @@ private fun FontGrid(
     onFont: (TerminalFont) -> Unit
 ) {
     val context = LocalContext.current
-    val rows = TermFonts.all.chunked(2)
+    val rows = remember { TermFonts.all.chunked(2) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { pair ->
             Row(
@@ -179,19 +186,18 @@ private fun FontGrid(
             ) {
                 pair.forEach { item ->
                     val selected = item.id == currentId
-                    val family = FontFamily(
-                        typeface = TermFonts.typeface(context, item.id)
-                    )
-                    val shape = RoundedCornerShape(6.dp)
+                    val family = remember(item.id) {
+                        FontFamily(typeface = TermFonts.typeface(context, item.id))
+                    }
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(shape)
+                            .clip(CardShape)
                             .background(theme.keyColor)
                             .border(
                                 width = if (selected) 2.dp else 1.dp,
                                 color = if (selected) theme.accentColor else theme.fgColor.copy(alpha = 0.35f),
-                                shape = shape
+                                shape = CardShape
                             )
                             .clickable { onFont(item) }
                             .padding(10.dp)
@@ -222,7 +228,7 @@ private fun FontGrid(
 
 @Composable
 private fun ThemeGrid(current: TerminalTheme, onTheme: (TerminalTheme) -> Unit) {
-    val rows = TermThemes.all.chunked(2)
+    val rows = remember { TermThemes.all.chunked(2) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { pair ->
             Row(
@@ -252,15 +258,14 @@ private fun ThemeSwatch(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(6.dp)
     Column(
         modifier = modifier
-            .clip(shape)
+            .clip(CardShape)
             .background(theme.bgColor)
             .border(
                 width = if (selected) 2.dp else 1.dp,
                 color = if (selected) theme.accentColor else theme.fgColor.copy(alpha = 0.35f),
-                shape = shape
+                shape = CardShape
             )
             .clickable(onClick = onClick)
             .padding(10.dp)
@@ -270,7 +275,7 @@ private fun ThemeSwatch(
                 Box(
                     modifier = Modifier
                         .size(12.dp)
-                        .background(color(c), RoundedCornerShape(2.dp))
+                        .background(color(c), SwatchDotShape)
                 )
             }
         }

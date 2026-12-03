@@ -75,4 +75,33 @@ public class DecSetTest extends TerminalTestCase {
 		enterString("\033[?7hhij").assertLinesAre("abh", "ij ", "   ");
 	}
 
+	/** DECSET 2026, synchronized output mode (BSU / ESU) and DECRQM reporting. */
+	public void testSynchronizedOutputMode() {
+		withTerminalSized(5, 3);
+		assertFalse(mTerminal.isSynchronizedOutputActive());
+		assertEnteringStringGivesResponse("\033[?2026$p", "\033[?2026;2$y");
+
+		enterString("\033[?2026h");
+		assertTrue(mTerminal.isSynchronizedOutputActive());
+		assertEnteringStringGivesResponse("\033[?2026$p", "\033[?2026;1$y");
+
+		enterString("hi");
+		assertLinesAre("hi   ", "     ", "     ");
+
+		// Save/restore DEC private mode:
+		enterString("\033[?2026s");
+		enterString("\033[?2026l");
+		assertFalse(mTerminal.isSynchronizedOutputActive());
+		assertEnteringStringGivesResponse("\033[?2026$p", "\033[?2026;2$y");
+		enterString("\033[?2026r");
+		assertTrue(mTerminal.isSynchronizedOutputActive());
+
+		mTerminal.reset();
+		assertFalse(mTerminal.isSynchronizedOutputActive());
+		enterString("\033[?2026h");
+		assertTrue(mTerminal.isSynchronizedOutputActive());
+		enterString("\033c");
+		assertFalse(mTerminal.isSynchronizedOutputActive());
+	}
+
 }

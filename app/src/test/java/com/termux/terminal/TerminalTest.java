@@ -49,8 +49,20 @@ public class TerminalTest extends TerminalTestCase {
 		assertFalse(mTerminal.isMouseTrackingActive());
 		enterString("\033[?1000h");
 		assertTrue(mTerminal.isMouseTrackingActive());
+		enterString("\033[?1000l");
+		assertFalse(mTerminal.isMouseTrackingActive());
 
-		enterString("\033[?1006h");
+		enterString("\033[?1003h");
+		assertTrue(mTerminal.isMouseTrackingActive());
+		enterString("\033[?1003l");
+		assertFalse(mTerminal.isMouseTrackingActive());
+
+		enterString("\033[?1000h\033[?1003h");
+		assertTrue(mTerminal.isMouseTrackingActive());
+		enterString("\033[?1003l");
+		assertFalse(mTerminal.isMouseTrackingActive());
+
+		enterString("\033[?1000h\033[?1006h");
 		mTerminal.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, 3, 4, true);
 		assertEquals("\033[<0;3;4M", mOutput.getOutputAndClear());
 		mTerminal.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON, 3, 4, false);
@@ -134,6 +146,24 @@ public class TerminalTest extends TerminalTestCase {
 		enterString("\033[?2004l");
 		mTerminal.paste("hi");
 		assertEquals("hi", mOutput.getOutputAndClear());
+
+		// Huge multi-line paste with CRLF, LF, ESC, and C1 control characters in bracketed mode.
+		enterString("\033[?2004h");
+		StringBuilder hugeIn = new StringBuilder();
+		StringBuilder hugeExpected = new StringBuilder("\033[200~");
+		for (int i = 0; i < 2500; i++) {
+			hugeIn.append("line-").append(i).append("\u001B\u0085");
+			hugeExpected.append("line-").append(i);
+			if (i % 2 == 0) {
+				hugeIn.append("\r\n");
+			} else {
+				hugeIn.append("\n");
+			}
+			hugeExpected.append("\r");
+		}
+		hugeExpected.append("\033[201~");
+		mTerminal.paste(hugeIn.toString());
+		assertEquals(hugeExpected.toString(), mOutput.getOutputAndClear());
 	}
 
 	public void testSelectGraphics() {
@@ -345,6 +375,16 @@ public class TerminalTest extends TerminalTestCase {
 	public void testTab() {
 		withTerminalSized(11, 2).enterString("01234567890\r\tXX").assertLinesAre("01234567XX0", "           ");
 		withTerminalSized(11, 2).enterString("01234567890\033[44m\r\tXX").assertLinesAre("01234567XX0", "           ");
+	}
+
+	public void testLargeSelectionAcrossTranscript() {
+		withTerminalSized(10, 4);
+		for (int i = 0; i < 30; i++) {
+			enterString("row-" + i + "\r\n");
+		}
+		String selected = mTerminal.getSelectedText(0, -mTerminal.getScreen().getActiveTranscriptRows(), 99, 3);
+		assertTrue(selected.contains("row-0\n"));
+		assertTrue(selected.contains("row-29"));
 	}
 
 }

@@ -131,6 +131,9 @@ class BootstrapInstaller(
                 lastError = e
                 if (e.message == "cancelled") throw e
                 cached.delete()
+                if (e.message?.contains("416") == true || e.message?.contains("checksum mismatch") == true) {
+                    File(cached.absolutePath + ".part").delete()
+                }
             }
         }
         throw lastError ?: IOException("download failed")
@@ -227,6 +230,8 @@ class BootstrapInstaller(
 
         val symlinks = ArrayList<Pair<String, String>>(64)
         val buffer = ByteArray(8192)
+        val stagingCanonical = paths.staging.canonicalPath
+        val stagingPrefix = stagingCanonical + File.separator
 
         FileInputStream(zipFile).use { fileIn ->
             ZipInputStream(fileIn).use { zip ->
@@ -242,6 +247,10 @@ class BootstrapInstaller(
                         readSymlinks(zip, symlinks)
                     } else {
                         val target = File(paths.staging, name)
+                        val targetCanonical = target.canonicalPath
+                        if (targetCanonical != stagingCanonical && !targetCanonical.startsWith(stagingPrefix)) {
+                            throw IOException("unsafe zip entry path: $name")
+                        }
                         val isDir = entry.isDirectory || name.endsWith("/")
                         val dir = if (isDir) target else target.parentFile
                         if (dir != null && !dir.exists() && !dir.mkdirs()) {

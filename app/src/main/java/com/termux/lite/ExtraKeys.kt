@@ -1,5 +1,6 @@
 package com.termux.lite
 
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -17,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -30,10 +32,10 @@ enum class ExtraAction {
     Keyboard, CtrlC, Paste, Del
 }
 
-private val COMPACT_KEYS = arrayOf(
+internal val COMPACT_KEYS = arrayOf(
     ExtraAction.Esc, ExtraAction.Ctrl, ExtraAction.Alt, ExtraAction.Tab,
     ExtraAction.Left, ExtraAction.Up, ExtraAction.Down, ExtraAction.Right,
-    ExtraAction.CtrlC, ExtraAction.Keyboard
+    ExtraAction.Home, ExtraAction.End
 )
 
 @Composable
@@ -104,16 +106,33 @@ fun ExtraKey(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
+    val view = LocalView.current
     val bg = when {
         locked -> theme.accentColor
         isActive -> theme.keyActiveColor
         else -> theme.keyColor
     }
-    val fg = theme.fgColor
+    val fg = when {
+        locked -> theme.bgColor
+        isActive -> theme.accentColor
+        else -> theme.fgColor
+    }
     val clickMod = if (onLongClick != null) {
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        Modifier.combinedClickable(
+            onClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onClick()
+            },
+            onLongClick = {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                onLongClick()
+            }
+        )
     } else {
-        Modifier.clickable(onClick = onClick)
+        Modifier.clickable {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            onClick()
+        }
     }
     Box(
         modifier = modifier
@@ -153,7 +172,7 @@ fun ExtraAction.label(state: ModState = ModState.Off): String = when (this) {
     ExtraAction.Esc -> "ESC"
     ExtraAction.Slash -> "/"
     ExtraAction.Minus -> "-"
-    ExtraAction.Home -> "HM"
+    ExtraAction.Home -> "HOME"
     ExtraAction.Up -> "▲"
     ExtraAction.End -> "END"
     ExtraAction.PgUp -> "PU"

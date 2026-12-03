@@ -10,14 +10,21 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalView
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -37,6 +44,11 @@ class TermuxLiteService : Service() {
     private var stopping = false
     private var bootstrapStarted = false
     private val bootstrapCancel = AtomicBoolean(false)
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var lastBellAtMs = 0L
+    private var lastNotifRunning = -1
+    private var lastNotifWakeHeld = false
 
     val session: TerminalSession?
         get() = currentHolder()?.session
@@ -51,19 +63,19 @@ class TermuxLiteService : Service() {
         AppState.loadFromPrefs()
         paths = Paths(this)
         createChannel()
-        startForeground(NOTIF_ID, buildNotification())
+        postNotification(0)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        val action = intent?.action
+        if (action == ACTION_STOP || action == ACTION_TERMUX_STOP) {
             requestFullStop()
             return START_NOT_STICKY
         }
         // A new start means the user wants the service alive. Clear a previous
         // stop that did not actually destroy this instance (still bound).
         stopping = false
-        startForeground(NOTIF_ID, buildNotification())
-        when (intent?.action) {
+        when (action) {
             ACTION_NEW -> {
                 if (AppState.bootstrap is BootstrapState.Ready) {
                     createSession()
@@ -72,7 +84,12 @@ class TermuxLiteService : Service() {
                 }
             }
             ACTION_CYCLE -> cycleSession()
+            ACTION_WAKE_LOCK, ACTION_TERMUX_WAKE_LOCK -> acquireWakeLock()
+            ACTION_WAKE_UNLOCK, ACTION_TERMUX_WAKE_UNLOCK -> releaseWakeLock()
             else -> ensureBootstrapThenSession()
+        }
+        if (!stopping) {
+            postNotification()
         }
         return START_NOT_STICKY
     }
@@ -81,6 +98,7 @@ class TermuxLiteService : Service() {
 
     override fun onDestroy() {
         stopping = true
+        releaseWakeLock()
         holders.forEach { it.session.finishIfRunning() }
         holders.clear()
         currentId = -1
@@ -123,12 +141,66 @@ class TermuxLiteService : Service() {
     }
 
     fun pasteClipboard() {
-        val current = session ?: return
+        pasteFromClipboard(session)
+    }
+
+    private fun pasteFromClipboard(target: TerminalSession?) {
+        if (target == null) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = cm.primaryClip
         if (clip != null && clip.itemCount > 0) {
-            current.write(clip.getItemAt(0).coerceToText(this).toString())
+            val text = clip.getItemAt(0).coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() } ?: return
+            val emulator = target.emulator
+            if (emulator != null) {
+                emulator.paste(text)
+            } else {
+                target.write(text)
+            }
         }
+    }
+
+    private fun isWakeLockHeld(): Boolean = wakeLock?.isHeld == true
+
+    @Suppress("DEPRECATION")
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "com.termux.lite:wakelock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            wakeLock?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Exception) {
+        }
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null && wifiLock == null) {
+                val mode = if (Build.VERSION.SDK_INT >= 29) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "com.termux.lite:wifilock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            wifiLock?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+        try {
+            wifiLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {
+        }
+        wifiLock = null
     }
 
     fun renameSession(id: Int, name: String) {
@@ -137,18 +209,23 @@ class TermuxLiteService : Service() {
         publishSessions()
     }
 
-    fun cycleSession() {
+    fun cycleSession(delta: Int = 1) {
         if (holders.isEmpty()) return
         val idx = holders.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
-        val next = holders[(idx + 1) % holders.size]
-        switchSession(next.id)
+        val targetIdx = Math.floorMod(idx + delta, holders.size)
+        switchSession(holders[targetIdx].id)
+    }
+
+    fun switchToSessionIndex(index: Int) {
+        val holder = holders.getOrNull(index) ?: return
+        switchSession(holder.id)
     }
 
     fun restartLoginSession() {
         if (stopping) return
         if (AppState.bootstrap !is BootstrapState.Ready) return
         val old = currentHolder()
-        addSessionInternal()
+        addSessionInternal(Paths.GUEST_HOME)
         if (old != null) {
             holders.remove(old)
             old.session.finishIfRunning()
@@ -163,7 +240,14 @@ class TermuxLiteService : Service() {
         if (AppState.bootstrap !is BootstrapState.Ready) return false
         if (holders.size >= MAX_SESSIONS) return false
         if (!paths.isReady()) return false
-        addSessionInternal()
+        val current = session
+        val cwd = resolveNewSessionWorkingDirectory(
+            sessionCwd = current?.cwd,
+            initialCwd = current?.initialCwd,
+            shellPid = current?.pid ?: -1,
+            defaultHome = Paths.GUEST_HOME
+        )
+        addSessionInternal(cwd)
         attachCurrent()
         publishSessions()
         return true
@@ -206,10 +290,13 @@ class TermuxLiteService : Service() {
                 requestFullStop()
                 return@Runnable
             }
+            val wasCurrent = holder.id == currentId
             holders.remove(holder)
             holder.session.finishIfRunning()
-            val next = others.firstOrNull { it.session.isRunning } ?: others.first()
-            currentId = next.id
+            if (wasCurrent) {
+                val next = others.firstOrNull { it.session.isRunning } ?: others.first()
+                currentId = next.id
+            }
             attachCurrent()
             publishSessions()
         }
@@ -239,7 +326,7 @@ class TermuxLiteService : Service() {
 
     private fun currentHolder(): SessionHolder? = holders.find { it.id == currentId }
 
-    private fun addSessionInternal(): SessionHolder {
+    private fun addSessionInternal(cwd: String = Paths.GUEST_HOME): SessionHolder {
         paths.home.mkdirs()
         paths.tmp.mkdirs()
         if (StoragePermission.has(this)) {
@@ -248,6 +335,7 @@ class TermuxLiteService : Service() {
 
         val env = arrayOf(
             "TERM=xterm-256color",
+            "COLORTERM=truecolor",
             "HOME=${Paths.GUEST_HOME}",
             "PREFIX=${Paths.GUEST_PREFIX}",
             "PATH=${Paths.GUEST_PREFIX}/bin",
@@ -256,13 +344,14 @@ class TermuxLiteService : Service() {
             "TERMUX_VERSION=${BuildConfig.VERSION_NAME}",
             "TERMUX_APP__PACKAGE_NAME=com.termux",
             "TERMUX_APP_PACKAGE_MANAGER=apt",
+            "TERMUX__USER_ID=${Process.myUid() / 100000}",
             "EXTERNAL_STORAGE=/sdcard"
         ) + AndroidEnv.sessionEnvExtras()
 
         val shell = paths.guestShell()
         val s = TerminalSession(
             shell,
-            Paths.GUEST_HOME,
+            cwd,
             arrayOf(shell),
             env,
             TRANSCRIPT_ROWS,
@@ -317,6 +406,15 @@ class TermuxLiteService : Service() {
             )
         }
         if (stopping) return
+        val wakeHeld = isWakeLockHeld()
+        if (runningCount != lastNotifRunning || wakeHeld != lastNotifWakeHeld) {
+            postNotification(runningCount)
+        }
+    }
+
+    private fun postNotification(runningCount: Int = holders.count { it.session.isRunning }) {
+        lastNotifRunning = runningCount
+        lastNotifWakeHeld = isWakeLockHeld()
         startForeground(NOTIF_ID, buildNotification(runningCount))
     }
 
@@ -346,6 +444,10 @@ class TermuxLiteService : Service() {
 
     private fun requestFullStop() {
         stopping = true
+        lastNotifRunning = -1
+        lastNotifWakeHeld = false
+        bootstrapCancel.set(true)
+        releaseWakeLock()
         holders.forEach { it.session.finishIfRunning() }
         holders.clear()
         currentId = -1
@@ -376,9 +478,10 @@ class TermuxLiteService : Service() {
             if (changedSession !== session) return
             val tv = terminalView ?: return
             // Stock Termux snaps back to the live row on any output. Keep the
-            // user where they scrolled until they fling/drag back to bottom.
-            if (tv.topRow != 0) {
-                tv.invalidate()
+            // user where they scrolled until they fling/drag back to bottom,
+            // while clamping out-of-range scroll offsets and keeping selection synced.
+            if (tv.topRow != 0 || tv.subRowOffsetPx > 0f) {
+                tv.onScreenUpdated(true)
             } else {
                 tv.onScreenUpdated()
             }
@@ -403,25 +506,36 @@ class TermuxLiteService : Service() {
 
         override fun onCopyTextToClipboard(session: TerminalSession, text: String) {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("terminal", text))
-        }
-
-        override fun onPasteTextFromClipboard(session: TerminalSession?) {
-            if (session == null) return
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = cm.primaryClip
-            if (clip != null && clip.itemCount > 0) {
-                session.write(clip.getItemAt(0).coerceToText(this@TermuxLiteService).toString())
+            try {
+                cm.setPrimaryClip(ClipData.newPlainText("terminal", text))
+            } catch (_: RuntimeException) {
             }
         }
 
-        override fun onBell(session: TerminalSession) {}
+        override fun onPasteTextFromClipboard(session: TerminalSession?) {
+            pasteFromClipboard(session)
+        }
+
+        override fun onBell(session: TerminalSession) {
+            if (session !== this@TermuxLiteService.session) return
+            val now = SystemClock.uptimeMillis()
+            if (now - lastBellAtMs < 150L) return
+            lastBellAtMs = now
+            terminalView?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
         override fun onColorsChanged(changedSession: TerminalSession) {
             val view = if (changedSession === session) terminalView else null
             TermThemes.lock(changedSession, view)
         }
         override fun onTerminalCursorStateChange(state: Boolean) {}
-        override fun setTerminalShellPid(session: TerminalSession, pid: Int) {}
+        override fun setTerminalShellPid(session: TerminalSession, pid: Int) {
+            if (stopping) return
+            main.post {
+                if (!stopping && holders.any { it.session === session }) {
+                    publishSessions()
+                }
+            }
+        }
         override fun getTerminalCursorStyle(): Int? = null
         override fun logError(tag: String, message: String) {}
         override fun logWarn(tag: String, message: String) {}
@@ -453,7 +567,7 @@ class TermuxLiteService : Service() {
             ),
             pendingFlags()
         )
-        val stop = PendingIntent.getService(
+        val exit = PendingIntent.getService(
             this, 1,
             Intent(this, TermuxLiteService::class.java).setAction(ACTION_STOP),
             pendingFlags()
@@ -463,27 +577,38 @@ class TermuxLiteService : Service() {
             Intent(this, TermuxLiteService::class.java).setAction(ACTION_NEW),
             pendingFlags()
         )
-        val cycle = PendingIntent.getService(
-            this, 3,
-            Intent(this, TermuxLiteService::class.java).setAction(ACTION_CYCLE),
+        val wakeHeld = isWakeLockHeld()
+        val wakeIntent = Intent(this, TermuxLiteService::class.java)
+            .setAction(if (wakeHeld) ACTION_WAKE_UNLOCK else ACTION_WAKE_LOCK)
+        val wakeAction = PendingIntent.getService(
+            this,
+            if (wakeHeld) 5 else 4,
+            wakeIntent,
             pendingFlags()
         )
-        val text = when (runningCount) {
+        val baseText = when (runningCount) {
             0 -> "no running sessions"
             1 -> "1 session running"
             else -> "$runningCount sessions running"
         }
+        val text = if (wakeHeld) "$baseText (wake lock held)" else baseText
+        val wakeLabel = if (wakeHeld) "Release wakelock" else "Acquire wakelock"
+        val wakeIcon = if (wakeHeld) android.R.drawable.ic_lock_lock else android.R.drawable.ic_lock_idle_lock
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("TermuxLite")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_notify_more)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(android.R.drawable.ic_menu_add, "New", newSession)
-            .addAction(android.R.drawable.ic_media_next, "Next", cycle)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stop)
+            .setShowWhen(false)
+            .addAction(notificationAction(android.R.drawable.ic_menu_add, "New", newSession))
+            .addAction(notificationAction(wakeIcon, wakeLabel, wakeAction))
+            .addAction(notificationAction(android.R.drawable.ic_menu_close_clear_cancel, "Exit", exit))
             .build()
     }
+
+    private fun notificationAction(iconRes: Int, label: String, intent: PendingIntent): Notification.Action =
+        Notification.Action.Builder(Icon.createWithResource(this, iconRes), label, intent).build()
 
     private fun pendingFlags(): Int =
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -498,6 +623,11 @@ class TermuxLiteService : Service() {
         const val ACTION_STOP = "com.termux.lite.STOP"
         const val ACTION_NEW = "com.termux.lite.NEW_SESSION"
         const val ACTION_CYCLE = "com.termux.lite.CYCLE_SESSION"
+        const val ACTION_WAKE_LOCK = "com.termux.lite.WAKE_LOCK"
+        const val ACTION_WAKE_UNLOCK = "com.termux.lite.WAKE_UNLOCK"
+        const val ACTION_TERMUX_STOP = "com.termux.service_stop"
+        const val ACTION_TERMUX_WAKE_LOCK = "com.termux.service_wake_lock"
+        const val ACTION_TERMUX_WAKE_UNLOCK = "com.termux.service_wake_unlock"
         const val CHANNEL_ID = "termuxlite-session"
         const val NOTIF_ID = 1
         const val TRANSCRIPT_ROWS = 5000
@@ -506,4 +636,19 @@ class TermuxLiteService : Service() {
 
 internal fun shouldAutoCloseFinishedSession(exitStatus: Int, sessionCount: Int): Boolean {
     return sessionCount <= 1 || exitStatus == 0 || exitStatus == 130
+}
+
+internal fun resolveNewSessionWorkingDirectory(
+    sessionCwd: String?,
+    initialCwd: String?,
+    shellPid: Int,
+    defaultHome: String,
+    isDir: (String) -> Boolean = { File(it).isDirectory }
+): String {
+    val candidate = when {
+        shellPid > 0 -> sessionCwd
+        shellPid == 0 -> initialCwd
+        else -> null
+    }?.trim()?.takeIf { it.isNotEmpty() }
+    return if (candidate != null && isDir(candidate)) candidate else defaultHome
 }

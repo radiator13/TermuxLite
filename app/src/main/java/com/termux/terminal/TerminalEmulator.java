@@ -129,6 +129,8 @@ public final class TerminalEmulator {
     private static final int DECSET_BIT_LEFTRIGHT_MARGIN_MODE = 1 << 11;
     /** Not really DECSET bit... - http://www.vt100.net/docs/vt510-rm/DECSACE */
     private static final int DECSET_BIT_RECTANGULAR_CHANGEATTRIBUTE = 1 << 12;
+    /** DECSET 2026 - synchronized output mode (BSU / ESU). */
+    private static final int DECSET_BIT_SYNCHRONIZED_OUTPUT = 1 << 13;
 
 
     private String mTitle;
@@ -312,6 +314,7 @@ public final class TerminalEmulator {
             case 1000:
                 return DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE;
             case 1002:
+            case 1003:
                 return DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT;
             case 1004:
                 return DECSET_BIT_SEND_FOCUS_EVENTS;
@@ -319,6 +322,8 @@ public final class TerminalEmulator {
                 return DECSET_BIT_MOUSE_PROTOCOL_SGR;
             case 2004:
                 return DECSET_BIT_BRACKETED_PASTE_MODE;
+            case 2026:
+                return DECSET_BIT_SYNCHRONIZED_OUTPUT;
             default:
                 return -1;
             // throw new IllegalArgumentException("Unsupported decset: " + decsetBit);
@@ -484,6 +489,11 @@ public final class TerminalEmulator {
     /** If mouse events are being sent as escape codes to the terminal. */
     public boolean isMouseTrackingActive() {
         return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) || isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT);
+    }
+
+    /** If DEC private mode 2026 (synchronized output) is currently active. */
+    public boolean isSynchronizedOutputActive() {
+        return isDecsetInternalBitSet(DECSET_BIT_SYNCHRONIZED_OUTPUT);
     }
 
     private void setDefaultTabStops() {
@@ -1277,6 +1287,9 @@ public final class TerminalEmulator {
             case 2004:
                 // Bracketed paste mode - setting bit is enough.
                 break;
+            case 2026:
+                // Synchronized output mode - setting bit is enough.
+                break;
             default:
                 unknownParameter(externalBit);
                 break;
@@ -1297,6 +1310,11 @@ public final class TerminalEmulator {
                 // mouse report.
                 // The third number is a keyboard identifier not used nowadays.
                 mSession.write("\033[>41;320;0c");
+                break;
+            case 'q': // XTVERSION - "${CSI}>q" or "${CSI}>0q".
+                if (getArg0(0) == 0) {
+                    mSession.write("\033P>|TermuxLite " + com.termux.lite.BuildConfig.VERSION_NAME + "\033\\");
+                }
                 break;
             case 'm':
                 // https://bugs.launchpad.net/gnome-terminal/+bug/96676/comments/25
@@ -2587,16 +2605,35 @@ public final class TerminalEmulator {
 
     /** If DECSET 2004 is set, prefix paste with "\033[200~" and suffix with "\033[201~". */
     public void paste(String text) {
-        // First: Always remove escape key and C1 control characters [0x80,0x9F]:
-        text = text.replaceAll("(\u001B|[\u0080-\u009F])", "");
-        // Second: Replace all newlines (\n) or CRLF (\r\n) with carriage returns (\r).
-        text = text.replaceAll("\r?\n", "\r");
+        if (text == null || text.isEmpty()) return;
+        // Strip ESC and C1 controls [0x80, 0x9F] and normalize \r?\n -> \r in one linear pass.
+        StringBuilder sanitized = new StringBuilder(text.length());
+        boolean prevWasCR = false;
+        for (int i = 0, len = text.length(); i < len; i++) {
+            char c = text.charAt(i);
+            if (c == '\u001B' || (c >= '\u0080' && c <= '\u009F')) {
+                continue;
+            }
+            if (c == '\r') {
+                sanitized.append('\r');
+                prevWasCR = true;
+            } else if (c == '\n') {
+                if (!prevWasCR) sanitized.append('\r');
+                prevWasCR = false;
+            } else {
+                sanitized.append(c);
+                prevWasCR = false;
+            }
+        }
+        String payload = sanitized.toString();
 
-        // Then: Implement bracketed paste mode if enabled:
+        // Implement bracketed paste mode in a single atomic write so keystrokes cannot interleave.
         boolean bracketed = isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE);
-        if (bracketed) mSession.write("\033[200~");
-        mSession.write(text);
-        if (bracketed) mSession.write("\033[201~");
+        if (bracketed) {
+            mSession.write("\033[200~" + payload + "\033[201~");
+        } else if (!payload.isEmpty()) {
+            mSession.write(payload);
+        }
     }
 
     /** http://www.vt100.net/docs/vt510-rm/DECSC */

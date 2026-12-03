@@ -1,10 +1,18 @@
 # ⚡ Termux LITE
 
-### ✨ Unique to Termux LITE
-- 🪶 **~4k Total SLOC:** Complete app UI, terminal engine, bootstrap installer, and settings in ~4,000 lines of code.
-- 🚀 **100% Jetpack Compose:** Pure declarative Kotlin UI with zero XML layouts for rapid startup and low memory usage.
+Lightweight, drop-in `com.termux` terminal emulator (`arm64-v8a`) built with **Jetpack Compose**, a zero-bloat VT terminal engine, and a native C/Rust core.
+
+### ✨ Features & Highlights
+- 🪶 **Lightweight (~3.6 MB Release APK):** Zero-dependency Kotlin UI + Java terminal engine + C/Rust JNI core (`219` unit tests).
+- 🚀 **100% Jetpack Compose:** Pure declarative Kotlin UI with zero XML view hierarchies for fast startup and low memory usage.
+- 📂 **Session CWD Inheritance:** Opening a new session from the drawer, top bar, shortcut, or notification starts in the active session's current directory (`/proc/<pid>/cwd`), matching official F-Droid Termux.
+- 🖥️ **Modern VT Capabilities:**
+  - **Synchronized Output (`DECSET 2026` + `DECRQM`):** Flicker-free atomic TUI redraws with a `200 ms` safety timeout for `neovim`, `tmux`, `helix`, and modern CLI tools.
+  - **`XTVERSION` (`CSI > q` / `CSI > 0 q`):** Responds with `DCS >|TermuxLite <version> ST` so `neovim` and `tmux` auto-detect terminal capabilities.
+  - **Fast Text & Rendering:** `64 KB` PTY buffer, `DECSET 1003` mouse tracking, Regional Indicator flag emoji clustering, margin-trimmed multi-line copy, optional `Copy 1-line`, and instant zero-prompt paste.
 - 🔗 **Smart Link Tap:** Tap any URL type — `https`, `x.com`/`twitter.com` status (full tweet id), Markdown `[text](url)`, `(https://…)`, `<url>`, `www.`, `magnet:`, or `ssh://` — including links split across wrapped rows. Tapping the label text opens the href behind it.
-- 🔤 **Live terminal fonts:** JetBrains Mono (no ligatures) is the default. Settings also has Intel One Mono, Hack, Inconsolata, Fira Mono, Source Code Pro, Ubuntu Mono, IBM Plex Mono, and the Android system mono. Changing the font applies immediately — no restart.
+- ⌨️ **Power Keyboard & Service Controls:** Hardware shortcuts (`Ctrl+Alt+C/N/P/V/K/M/1–8/+/-`), optional **Volume Up as Ctrl** toggle, notification wake lock, and `termux-wake-lock` / `termux-wake-unlock` compatibility.
+- 🔤 **Live Terminal Fonts & Themes:** JetBrains Mono (no ligatures) by default plus Intel One Mono, Hack, Inconsolata, Fira Mono, Source Code Pro, Ubuntu Mono, IBM Plex Mono, and system mono — plus instant live theme switching and full `mdpi`–`xxxhdpi` + adaptive launcher icons.
 
 ---
 
@@ -13,18 +21,18 @@
 <!-- SLOC_START -->
 | Language | Files | Code (SLOC) | Comments | Blanks | Total Lines | % of Code |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Java** | 40 | 8,034 | 1,762 | 1,304 | 11,100 | 57.7% |
-| **Kotlin** | 33 | 4,595 | 135 | 423 | 5,153 | 33.0% |
-| **Rust** | 4 | 500 | 5 | 70 | 575 | 3.6% |
-| **Python** | 2 | 238 | 12 | 39 | 289 | 1.7% |
-| **C/C++** | 1 | 188 | 6 | 24 | 218 | 1.4% |
-| **XML** | 10 | 158 | 1 | 9 | 168 | 1.1% |
+| **Java** | 43 | 8,491 | 1,798 | 1,369 | 11,658 | 57.4% |
+| **Kotlin** | 35 | 5,009 | 145 | 456 | 5,610 | 33.9% |
+| **Rust** | 4 | 500 | 5 | 70 | 575 | 3.4% |
+| **Python** | 2 | 238 | 12 | 39 | 289 | 1.6% |
+| **C/C++** | 1 | 188 | 6 | 24 | 218 | 1.3% |
+| **XML** | 9 | 155 | 1 | 10 | 166 | 1.0% |
 | **Gradle (Groovy/Kotlin)** | 3 | 116 | 7 | 18 | 141 | 0.8% |
 | **Shell** | 1 | 27 | 6 | 13 | 46 | 0.2% |
 | **Properties** | 2 | 20 | 0 | 2 | 22 | 0.1% |
-| **Proguard** | 1 | 18 | 0 | 3 | 21 | 0.1% |
+| **Proguard** | 1 | 19 | 0 | 3 | 22 | 0.1% |
 | **TOML** | 1 | 18 | 0 | 3 | 21 | 0.1% |
-| **Total** | **98** | **13,912** | **1,934** | **1,908** | **17,754** | **100%** |
+| **Total** | **102** | **14,781** | **1,980** | **2,007** | **18,768** | **100%** |
 <!-- SLOC_END -->
 
 ---

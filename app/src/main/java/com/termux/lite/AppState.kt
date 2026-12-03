@@ -24,6 +24,7 @@ object AppState {
     var theme: TerminalTheme by mutableStateOf(TermThemes.Paper)
     var extraKeys: Boolean by mutableStateOf(true)
     var keepScreenOn: Boolean by mutableStateOf(false)
+    var volumeUpCtrlEnabled: Boolean by mutableStateOf(false)
     var fontSize: Int by mutableIntStateOf(Prefs.DEFAULT_TEXT_SIZE)
     var fontId: String by mutableStateOf(TermFonts.DEFAULT_ID)
     var settingsOpen: Boolean by mutableStateOf(false)
@@ -31,7 +32,7 @@ object AppState {
     var pendingDrawerClose: Boolean by mutableStateOf(false)
     var sessions: List<SessionInfo> by mutableStateOf(emptyList())
 
-    fun controlDown(): Boolean = ctrl.isActive() || volumeCtrl
+    fun controlDown(): Boolean = ctrl.isActive() || (volumeUpCtrlEnabled && volumeCtrl)
 
     fun altDown(): Boolean = alt.isActive()
 
@@ -44,6 +45,7 @@ object AppState {
         theme = TermThemes.byId(Prefs.themeId)
         extraKeys = Prefs.extraKeys
         keepScreenOn = Prefs.keepScreenOn
+        volumeUpCtrlEnabled = Prefs.volumeUpCtrl
         fontSize = Prefs.textSize
         fontId = Prefs.fontId
     }

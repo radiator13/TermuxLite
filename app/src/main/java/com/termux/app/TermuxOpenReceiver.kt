@@ -115,6 +115,12 @@ class TermuxOpenReceiver : BroadcastReceiver() {
             sortOrder: String?
         ): Cursor {
             val file = File(uri.path ?: "")
+            val ctx = context
+            val allowed = ctx != null && try {
+                allowedPath(ctx, file.canonicalPath)
+            } catch (_: IOException) {
+                false
+            }
             val cols = projection ?: arrayOf(
                 MediaStore.MediaColumns.DISPLAY_NAME,
                 MediaStore.MediaColumns.SIZE,
@@ -122,14 +128,14 @@ class TermuxOpenReceiver : BroadcastReceiver() {
             )
             val row = Array<Any?>(cols.size) { i ->
                 when (cols[i]) {
-                    MediaStore.MediaColumns.DISPLAY_NAME -> file.name
-                    MediaStore.MediaColumns.SIZE -> file.length().toInt()
+                    MediaStore.MediaColumns.DISPLAY_NAME -> if (allowed) file.name else null
+                    MediaStore.MediaColumns.SIZE -> if (allowed) file.length() else 0L
                     MediaStore.MediaColumns._ID -> 1
                     else -> null
                 }
             }
             val cursor = MatrixCursor(cols)
-            cursor.addRow(row)
+            if (allowed) cursor.addRow(row)
             return cursor
         }
 

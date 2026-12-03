@@ -31,7 +31,9 @@ import java.util.UUID;
 public final class TerminalSession extends TerminalOutput {
 
     private static final int MSG_NEW_INPUT = 1;
+    private static final int MSG_SYNC_OUTPUT_TIMEOUT = 2;
     private static final int MSG_PROCESS_EXITED = 4;
+    private static final long SYNC_OUTPUT_TIMEOUT_MS = 200L;
 
     public final String mHandle = UUID.randomUUID().toString();
 
@@ -44,9 +46,9 @@ public final class TerminalSession extends TerminalOutput {
     final ByteQueue mProcessToTerminalIOQueue = new ByteQueue(64 * 1024);
     /**
      * A queue written to from the main thread due to user interaction, and read by another thread which forwards by
-     * writing to the {@link #mTerminalFileDescriptor}.
+     * writing to the {@link #mTerminalFileDescriptor}. Growable so large pastes never block the main thread.
      */
-    final ByteQueue mTerminalToProcessIOQueue = new ByteQueue(4096);
+    final ByteQueue mTerminalToProcessIOQueue = new ByteQueue(4096, true);
     /** Buffer to write translate code points into utf8 before writing to mTerminalToProcessIOQueue */
     private final byte[] mUtf8InputBuffer = new byte[5];
 
@@ -134,7 +136,7 @@ public final class TerminalSession extends TerminalOutput {
             @Override
             public void run() {
                 try (InputStream termIn = new FileInputStream(terminalFileDescriptorWrapped)) {
-                    final byte[] buffer = new byte[4096];
+                    final byte[] buffer = new byte[64 * 1024];
                     while (true) {
                         int read = termIn.read(buffer);
                         if (read == -1) return;
@@ -178,7 +180,7 @@ public final class TerminalSession extends TerminalOutput {
     /** Write data to the shell process. */
     @Override
     public void write(byte[] data, int offset, int count) {
-        if (mShellPid > 0) mTerminalToProcessIOQueue.write(data, offset, count);
+        if (mShellPid > 0 && count > 0) mTerminalToProcessIOQueue.write(data, offset, count);
     }
 
     /** Write the Unicode code point to the terminal encoded in UTF-8. */
@@ -295,6 +297,11 @@ public final class TerminalSession extends TerminalOutput {
         return mShellPid;
     }
 
+    /** Returns the initial working directory configured when creating this session. */
+    public String getInitialCwd() {
+        return mCwd;
+    }
+
     /** Returns the shell's working directory or null if it was unavailable. */
     public String getCwd() {
         if (mShellPid < 1) {
@@ -342,13 +349,34 @@ public final class TerminalSession extends TerminalOutput {
 
         @Override
         public void handleMessage(Message msg) {
+            boolean updatedScreen = false;
             int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
             if (bytesRead > 0) {
                 mEmulator.append(mReceiveBuffer, bytesRead);
+                if (!mEmulator.isSynchronizedOutputActive()) {
+                    removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+                    notifyScreenUpdate();
+                    updatedScreen = true;
+                }
+            }
+
+            if (msg.what == MSG_SYNC_OUTPUT_TIMEOUT && mEmulator != null && mEmulator.isSynchronizedOutputActive()) {
+                mEmulator.doDecSetOrReset(false, 2026);
                 notifyScreenUpdate();
+                updatedScreen = true;
+            }
+
+            if (!updatedScreen && mEmulator != null && mEmulator.isSynchronizedOutputActive()) {
+                if (!hasMessages(MSG_SYNC_OUTPUT_TIMEOUT)) {
+                    sendEmptyMessageDelayed(MSG_SYNC_OUTPUT_TIMEOUT, SYNC_OUTPUT_TIMEOUT_MS);
+                }
             }
 
             if (msg.what == MSG_PROCESS_EXITED) {
+                removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+                if (mEmulator != null && mEmulator.isSynchronizedOutputActive()) {
+                    mEmulator.doDecSetOrReset(false, 2026);
+                }
                 int exitCode = (Integer) msg.obj;
                 cleanupResources(exitCode);
 

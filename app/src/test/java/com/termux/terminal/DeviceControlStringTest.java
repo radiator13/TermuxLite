@@ -50,4 +50,16 @@ public class DeviceControlStringTest extends TerminalTestCase {
 		assertLineIs(1, "aaa");
 	}
 
+	public void testXtVersionResponse() {
+		withTerminalSized(6, 2);
+		String expected = "\033P>|TermuxLite " + com.termux.lite.BuildConfig.VERSION_NAME + "\033\\";
+		assertEnteringStringGivesResponse("\033[>q", expected);
+		assertEnteringStringGivesResponse("\033[>0q", expected);
+
+		// Non-zero argument should not respond and must not leak characters to screen.
+		enterString("\033[>1qok");
+		assertEquals("", mOutput.getOutputAndClear());
+		assertLinesAre("ok    ", "      ");
+	}
+
 }

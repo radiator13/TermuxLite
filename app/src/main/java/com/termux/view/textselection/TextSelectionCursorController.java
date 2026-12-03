@@ -14,6 +14,7 @@ import android.view.View;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalBuffer;
+import com.termux.terminal.TerminalTextUtils;
 import com.termux.terminal.WcWidth;
 import com.termux.lite.R;
 import com.termux.view.TerminalView;
@@ -33,6 +34,7 @@ public class TextSelectionCursorController implements CursorController {
     public final int ACTION_COPY = 1;
     public final int ACTION_PASTE = 2;
     public final int ACTION_MORE = 3;
+    public final int ACTION_COPY_SINGLE_LINE = 4;
 
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
@@ -92,10 +94,13 @@ public class TextSelectionCursorController implements CursorController {
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
         int[] columnAndRow = terminalView.getColumnAndRow(event, true);
-        mSelX1 = mSelX2 = columnAndRow[0];
-        mSelY1 = mSelY2 = columnAndRow[1];
-
         TerminalBuffer screen = terminalView.mEmulator.getScreen();
+        int maxCol = Math.max(0, terminalView.mEmulator.mColumns - 1);
+        int minRow = -screen.getActiveTranscriptRows();
+        int maxRow = Math.max(0, terminalView.mEmulator.mRows - 1);
+        mSelX1 = mSelX2 = Math.max(0, Math.min(maxCol, columnAndRow[0]));
+        mSelY1 = mSelY2 = Math.max(minRow, Math.min(maxRow, columnAndRow[1]));
+
         if (!" ".equals(screen.getSelectedText(mSelX1, mSelY1, mSelX1, mSelY1))) {
             // Selecting something other than whitespace. Expand to word.
             while (mSelX1 > 0 && !"".equals(screen.getSelectedText(mSelX1 - 1, mSelY1, mSelX1 - 1, mSelY1))) {
@@ -116,7 +121,7 @@ public class TextSelectionCursorController implements CursorController {
                 ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
-                menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
+                menu.add(Menu.NONE, ACTION_COPY_SINGLE_LINE, Menu.NONE, R.string.copy_single_line).setShowAsAction(show);
                 return true;
             }
 
@@ -136,6 +141,13 @@ public class TextSelectionCursorController implements CursorController {
                     case ACTION_COPY:
                         String selectedText = getSelectedText();
                         terminalView.mTermSession.onCopyTextToClipboard(selectedText);
+                        terminalView.stopTextSelectionMode();
+                        break;
+                    case ACTION_COPY_SINGLE_LINE:
+                        String singleLine = TerminalTextUtils.joinLinesAsSingleLine(getSelectedText());
+                        if (singleLine != null && !singleLine.isEmpty()) {
+                            terminalView.mTermSession.onCopyTextToClipboard(singleLine);
+                        }
                         terminalView.stopTextSelectionMode();
                         break;
                     case ACTION_PASTE:
@@ -212,11 +224,14 @@ public class TextSelectionCursorController implements CursorController {
     public void updatePosition(TextSelectionHandleView handle, int x, int y) {
         TerminalBuffer screen = terminalView.mEmulator.getScreen();
         final int scrollRows = screen.getActiveRows() - terminalView.mEmulator.mRows;
+        final int maxCol = Math.max(0, terminalView.mEmulator.mColumns - 1);
         if (handle == mStartHandle) {
             mSelX1 = terminalView.getCursorX(x);
             mSelY1 = terminalView.getCursorY(y);
             if (mSelX1 < 0) {
                 mSelX1 = 0;
+            } else if (mSelX1 > maxCol) {
+                mSelX1 = maxCol;
             }
 
             if (mSelY1 < -scrollRows) {
@@ -259,6 +274,8 @@ public class TextSelectionCursorController implements CursorController {
             mSelY2 = terminalView.getCursorY(y);
             if (mSelX2 < 0) {
                 mSelX2 = 0;
+            } else if (mSelX2 > maxCol) {
+                mSelX2 = maxCol;
             }
 
             if (mSelY2 < -scrollRows) {

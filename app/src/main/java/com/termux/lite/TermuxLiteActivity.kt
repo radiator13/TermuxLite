@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.util.AttributeSet
 import android.view.ContextMenu
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MotionEvent
@@ -41,7 +42,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -57,6 +57,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
@@ -179,8 +180,16 @@ class TermuxLiteActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        AppState.volumeCtrl = false
         terminalView?.let { tv -> service?.detachView(tv) }
         super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            AppState.volumeCtrl = false
+        }
     }
 
     override fun onDestroy() {
@@ -194,7 +203,10 @@ class TermuxLiteActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+        if (AppState.volumeUpCtrlEnabled &&
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_UP &&
+            event.device?.keyboardType != InputDevice.KEYBOARD_TYPE_ALPHABETIC
+        ) {
             AppState.volumeCtrl = event.action != KeyEvent.ACTION_UP
             return true
         }
@@ -337,6 +349,12 @@ class TermuxLiteActivity : ComponentActivity() {
         Prefs.keepScreenOn = enabled
         AppState.keepScreenOn = enabled
         applyKeepScreenOn()
+    }
+
+    fun setVolumeUpCtrl(enabled: Boolean) {
+        Prefs.volumeUpCtrl = enabled
+        AppState.volumeUpCtrlEnabled = enabled
+        if (!enabled) AppState.volumeCtrl = false
     }
 
     fun setFontSize(size: Int) {
@@ -483,14 +501,8 @@ class TermuxLiteActivity : ComponentActivity() {
                 AppState.alt = AppState.alt.tap()
             }
             ExtraAction.Keyboard -> toggleKeyboard()
-            ExtraAction.Slash -> {
-                currentSession()?.write("/")
-                AppState.consumeOneShotModifiers()
-            }
-            ExtraAction.Minus -> {
-                currentSession()?.write("-")
-                AppState.consumeOneShotModifiers()
-            }
+            ExtraAction.Slash -> sendChar('/')
+            ExtraAction.Minus -> sendChar('-')
             ExtraAction.CtrlC -> {
                 currentSession()?.write("\u0003")
                 AppState.consumeOneShotModifiers()
@@ -502,6 +514,21 @@ class TermuxLiteActivity : ComponentActivity() {
                 AppState.consumeOneShotModifiers()
             }
         }
+    }
+
+    private fun sendChar(ch: Char) {
+        val current = currentSession() ?: return
+        val tv = terminalView
+        if (tv != null && tv.mTermSession === current) {
+            tv.inputCodePoint(0, ch.code, false, false)
+            return
+        }
+        if (AppState.controlDown() && ch == '/') {
+            current.writeCodePoint(AppState.altDown(), 31)
+        } else {
+            current.writeCodePoint(AppState.altDown(), ch.code)
+        }
+        AppState.consumeOneShotModifiers()
     }
 
     private fun toggleKeyboard() {
@@ -521,19 +548,22 @@ class TermuxLiteActivity : ComponentActivity() {
             service?.closeIfFinished(current)
             return
         }
-        when (code) {
-            KeyEvent.KEYCODE_DPAD_UP -> current.write("\u001b[A")
-            KeyEvent.KEYCODE_DPAD_DOWN -> current.write("\u001b[B")
-            KeyEvent.KEYCODE_DPAD_RIGHT -> current.write("\u001b[C")
-            KeyEvent.KEYCODE_DPAD_LEFT -> current.write("\u001b[D")
-            KeyEvent.KEYCODE_TAB -> current.write("\t")
-            KeyEvent.KEYCODE_ESCAPE -> current.write("\u001b")
-            KeyEvent.KEYCODE_MOVE_HOME -> current.write("\u001b[H")
-            KeyEvent.KEYCODE_MOVE_END -> current.write("\u001b[F")
-            KeyEvent.KEYCODE_PAGE_UP -> current.write("\u001b[5~")
-            KeyEvent.KEYCODE_PAGE_DOWN -> current.write("\u001b[6~")
-            KeyEvent.KEYCODE_FORWARD_DEL -> current.write("\u001b[3~")
+        var keyMod = 0
+        if (AppState.controlDown()) keyMod = keyMod or KeyHandler.KEYMOD_CTRL
+        if (AppState.altDown()) keyMod = keyMod or KeyHandler.KEYMOD_ALT
+        val tv = terminalView
+        val emulator = current.emulator
+        if (tv != null && tv.mTermSession === current && emulator != null) {
+            tv.handleKeyCode(code, keyMod)
+            return
         }
+        val seq = KeyHandler.getCode(
+            code,
+            keyMod,
+            emulator?.isCursorKeysApplicationMode == true,
+            emulator?.isKeypadApplicationMode == true
+        ) ?: return
+        current.write(seq)
     }
 
     companion object {
@@ -591,10 +621,33 @@ private class LiteViewClient(
             activity.service?.closeIfFinished(session)
             return true
         }
+        if (!AppState.settingsOpen && !AppState.drawerOpen && e.isCtrlPressed && e.isAltPressed && handleShortcut(keyCode, e)) {
+            return true
+        }
         // TerminalView maps BACK to ESC in onKeyPreIme when the flag above is
         // true. Keep swallowing BACK here too so a focused view never writes
         // ESC / cancel into the PTY (Grok CLI, vim, etc.).
         return keyCode == KeyEvent.KEYCODE_BACK
+    }
+
+    private fun handleShortcut(keyCode: Int, e: KeyEvent): Boolean {
+        val unicode = e.getUnicodeChar(0)
+        val shifted = e.getUnicodeChar(KeyEvent.META_SHIFT_ON)
+        when {
+            keyCode == KeyEvent.KEYCODE_DPAD_DOWN || unicode == 'n'.code -> activity.service?.cycleSession(1)
+            keyCode == KeyEvent.KEYCODE_DPAD_UP || unicode == 'p'.code -> activity.service?.cycleSession(-1)
+            unicode == 'c'.code -> activity.service?.createSession()
+            unicode == 'v'.code -> activity.pasteClipboard()
+            unicode == 'k'.code -> activity.handleExtra(ExtraAction.Keyboard)
+            unicode == 'm'.code || unicode == ','.code -> AppState.settingsOpen = !AppState.settingsOpen
+            unicode == '+'.code || shifted == '+'.code || unicode == '='.code ->
+                activity.setFontSize((activity.textSize + 1).coerceAtMost(TermuxLiteActivity.MAX_TEXT_SIZE))
+            unicode == '-'.code ->
+                activity.setFontSize((activity.textSize - 1).coerceAtLeast(TermuxLiteActivity.MIN_TEXT_SIZE))
+            unicode in '1'.code..'8'.code -> activity.service?.switchToSessionIndex(unicode - '1'.code)
+            else -> return false
+        }
+        return true
     }
     override fun onKeyUp(keyCode: Int, e: KeyEvent): Boolean {
         return keyCode == KeyEvent.KEYCODE_BACK
@@ -645,7 +698,7 @@ fun TermuxLiteApp(
             .collect { AppState.drawerOpen = it }
     }
 
-    SideEffect {
+    LaunchedEffect(theme.id) {
         val window = activity.window
         window.statusBarColor = theme.chromeColor.toArgb()
         window.navigationBarColor = theme.chromeColor.toArgb()
@@ -662,10 +715,13 @@ fun TermuxLiteApp(
         }
     }
 
+    val drawerGesturesEnabled =
+        !drawerState.isClosed || drawerState.targetValue == DrawerValue.Open
     ModalNavigationDrawer(
         drawerState = drawerState,
-        // Drawer drag fights terminal vertical scroll and makes it jitter.
-        gesturesEnabled = false,
+        // Enable drawer gestures while open so swipe-to-close works without
+        // fighting terminal vertical scroll when the drawer is closed.
+        gesturesEnabled = drawerGesturesEnabled,
         drawerContent = {
             SessionDrawer(
                 theme = theme,
@@ -739,11 +795,13 @@ fun TermuxLiteApp(
                             fontId = AppState.fontId,
                             extraKeys = extraKeys,
                             keepScreenOn = AppState.keepScreenOn,
+                            volumeUpCtrl = AppState.volumeUpCtrlEnabled,
                             onTheme = { activity.setTheme(it) },
                             onFontSize = { activity.setFontSize(it) },
                             onFont = { activity.setFont(it) },
                             onExtraKeys = { activity.setExtraKeys(it) },
                             onKeepScreenOn = { activity.setKeepScreenOn(it) },
+                            onVolumeUpCtrl = { activity.setVolumeUpCtrl(it) },
                             onClose = { AppState.settingsOpen = false },
                             onOpenUrl = { activity.openUrl(it) }
                         )
@@ -796,7 +854,7 @@ fun TerminalScreen() {
             host
         },
         update = { host ->
-            val tv = (host as TerminalScrollHost).terminal
+            val tv = host.terminal
             if (activity.appliedFontSize != fontSize) {
                 tv.setTextSize(fontSize)
                 activity.appliedFontSize = fontSize

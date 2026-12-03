@@ -236,6 +236,15 @@ class TerminalScrollHost(context: Context) : FrameLayout(context) {
                 applySmoothScrollOffset(scrollOffsetY, lineSpacing())
             }
             FlingMode.Mouse, FlingMode.Arrows -> {
+                val emu = terminal.mEmulator
+                val stillValid = emu != null && (
+                    (flingMode == FlingMode.Mouse && emu.isMouseTrackingActive) ||
+                        (flingMode == FlingMode.Arrows && !emu.isMouseTrackingActive && emu.isAlternateBufferActive)
+                    )
+                if (!stillValid) {
+                    abortFling()
+                    return
+                }
                 val newY = scroller.currY
                 val diff = newY - flingLastY
                 flingLastY = newY
