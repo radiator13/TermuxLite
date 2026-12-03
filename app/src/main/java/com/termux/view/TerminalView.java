@@ -395,10 +395,7 @@ public class TerminalView extends View {
                 stopTextSelectionMode();
                 final int textLengthInChars = text.length();
                 if (mEmulator != null && shouldRouteAsPaste(text)) {
-                    String pasteString = text.toString();
-                    if (mClient == null || !mClient.onPasteText(pasteString)) {
-                        mEmulator.paste(pasteString);
-                    }
+                    mEmulator.paste(text.toString());
                     return;
                 }
                 for (int i = 0; i < textLengthInChars; i++) {

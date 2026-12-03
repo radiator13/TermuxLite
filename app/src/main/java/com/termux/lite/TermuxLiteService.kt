@@ -23,8 +23,8 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
-import com.termux.terminal.TerminalTextUtils
 import com.termux.view.TerminalView
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -103,7 +103,6 @@ class TermuxLiteService : Service() {
         holders.clear()
         currentId = -1
         AppState.sessions = emptyList()
-        AppState.pendingPaste = null
         terminalView = null
         worker.shutdownNow()
         super.onDestroy()
@@ -127,7 +126,6 @@ class TermuxLiteService : Service() {
 
     fun detachView(tv: TerminalView?) {
         if (tv == null || terminalView !== tv) return
-        AppState.pendingPaste = null
         terminalView = null
     }
 
@@ -146,50 +144,18 @@ class TermuxLiteService : Service() {
         pasteFromClipboard(session)
     }
 
-    fun handlePasteText(target: TerminalSession?, text: String): Boolean {
-        if (target == null || text.isEmpty()) return false
-        val emulator = target.emulator
-        if (AppState.confirmMultilinePaste &&
-            terminalView != null &&
-            target === session &&
-            emulator != null &&
-            (text.contains('\n') || text.contains('\r'))
-        ) {
-            AppState.pendingPaste = PendingPaste(
-                text = text,
-                lineCount = TerminalTextUtils.countLines(text),
-                preview = TerminalTextUtils.buildPastePreview(text, 4, 120),
-                hasUnclosedQuote = TerminalTextUtils.hasLineBreakInsideQuote(text)
-            )
-            return true
-        }
-        commitPasteText(target, text)
-        return true
-    }
-
-    fun commitPaste(text: String) {
-        val target = session
-        AppState.pendingPaste = null
-        commitPasteText(target, text)
-    }
-
-    private fun commitPasteText(target: TerminalSession?, text: String) {
-        if (target == null || text.isEmpty()) return
-        val emulator = target.emulator
-        if (emulator != null) {
-            emulator.paste(text)
-        } else {
-            target.write(text)
-        }
-    }
-
     private fun pasteFromClipboard(target: TerminalSession?) {
         if (target == null) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clip = cm.primaryClip
         if (clip != null && clip.itemCount > 0) {
             val text = clip.getItemAt(0).coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() } ?: return
-            handlePasteText(target, text)
+            val emulator = target.emulator
+            if (emulator != null) {
+                emulator.paste(text)
+            } else {
+                target.write(text)
+            }
         }
     }
 
@@ -259,7 +225,7 @@ class TermuxLiteService : Service() {
         if (stopping) return
         if (AppState.bootstrap !is BootstrapState.Ready) return
         val old = currentHolder()
-        addSessionInternal()
+        addSessionInternal(Paths.GUEST_HOME)
         if (old != null) {
             holders.remove(old)
             old.session.finishIfRunning()
@@ -274,7 +240,14 @@ class TermuxLiteService : Service() {
         if (AppState.bootstrap !is BootstrapState.Ready) return false
         if (holders.size >= MAX_SESSIONS) return false
         if (!paths.isReady()) return false
-        addSessionInternal()
+        val current = session
+        val cwd = resolveNewSessionWorkingDirectory(
+            sessionCwd = current?.cwd,
+            initialCwd = current?.initialCwd,
+            shellPid = current?.pid ?: -1,
+            defaultHome = Paths.GUEST_HOME
+        )
+        addSessionInternal(cwd)
         attachCurrent()
         publishSessions()
         return true
@@ -282,7 +255,6 @@ class TermuxLiteService : Service() {
 
     fun switchSession(id: Int) {
         if (holders.none { it.id == id }) return
-        if (currentId != id) AppState.pendingPaste = null
         currentId = id
         attachCurrent()
         publishSessions()
@@ -292,7 +264,6 @@ class TermuxLiteService : Service() {
         if (stopping) return
         val holder = holders.find { it.id == id } ?: return
         val wasCurrent = holder.id == currentId
-        if (wasCurrent) AppState.pendingPaste = null
         holders.remove(holder)
         holder.session.finishIfRunning()
         if (holders.isEmpty()) {
@@ -320,7 +291,6 @@ class TermuxLiteService : Service() {
                 return@Runnable
             }
             val wasCurrent = holder.id == currentId
-            if (wasCurrent) AppState.pendingPaste = null
             holders.remove(holder)
             holder.session.finishIfRunning()
             if (wasCurrent) {
@@ -356,7 +326,7 @@ class TermuxLiteService : Service() {
 
     private fun currentHolder(): SessionHolder? = holders.find { it.id == currentId }
 
-    private fun addSessionInternal(): SessionHolder {
+    private fun addSessionInternal(cwd: String = Paths.GUEST_HOME): SessionHolder {
         paths.home.mkdirs()
         paths.tmp.mkdirs()
         if (StoragePermission.has(this)) {
@@ -381,7 +351,7 @@ class TermuxLiteService : Service() {
         val shell = paths.guestShell()
         val s = TerminalSession(
             shell,
-            Paths.GUEST_HOME,
+            cwd,
             arrayOf(shell),
             env,
             TRANSCRIPT_ROWS,
@@ -558,7 +528,14 @@ class TermuxLiteService : Service() {
             TermThemes.lock(changedSession, view)
         }
         override fun onTerminalCursorStateChange(state: Boolean) {}
-        override fun setTerminalShellPid(session: TerminalSession, pid: Int) {}
+        override fun setTerminalShellPid(session: TerminalSession, pid: Int) {
+            if (stopping) return
+            main.post {
+                if (!stopping && holders.any { it.session === session }) {
+                    publishSessions()
+                }
+            }
+        }
         override fun getTerminalCursorStyle(): Int? = null
         override fun logError(tag: String, message: String) {}
         override fun logWarn(tag: String, message: String) {}
@@ -659,4 +636,19 @@ class TermuxLiteService : Service() {
 
 internal fun shouldAutoCloseFinishedSession(exitStatus: Int, sessionCount: Int): Boolean {
     return sessionCount <= 1 || exitStatus == 0 || exitStatus == 130
+}
+
+internal fun resolveNewSessionWorkingDirectory(
+    sessionCwd: String?,
+    initialCwd: String?,
+    shellPid: Int,
+    defaultHome: String,
+    isDir: (String) -> Boolean = { File(it).isDirectory }
+): String {
+    val candidate = when {
+        shellPid > 0 -> sessionCwd
+        shellPid == 0 -> initialCwd
+        else -> null
+    }?.trim()?.takeIf { it.isNotEmpty() }
+    return if (candidate != null && isDir(candidate)) candidate else defaultHome
 }

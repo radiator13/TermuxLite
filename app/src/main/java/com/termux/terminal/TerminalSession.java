@@ -31,7 +31,9 @@ import java.util.UUID;
 public final class TerminalSession extends TerminalOutput {
 
     private static final int MSG_NEW_INPUT = 1;
+    private static final int MSG_SYNC_OUTPUT_TIMEOUT = 2;
     private static final int MSG_PROCESS_EXITED = 4;
+    private static final long SYNC_OUTPUT_TIMEOUT_MS = 200L;
 
     public final String mHandle = UUID.randomUUID().toString();
 
@@ -295,6 +297,11 @@ public final class TerminalSession extends TerminalOutput {
         return mShellPid;
     }
 
+    /** Returns the initial working directory configured when creating this session. */
+    public String getInitialCwd() {
+        return mCwd;
+    }
+
     /** Returns the shell's working directory or null if it was unavailable. */
     public String getCwd() {
         if (mShellPid < 1) {
@@ -342,13 +349,34 @@ public final class TerminalSession extends TerminalOutput {
 
         @Override
         public void handleMessage(Message msg) {
+            boolean updatedScreen = false;
             int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
             if (bytesRead > 0) {
                 mEmulator.append(mReceiveBuffer, bytesRead);
+                if (!mEmulator.isSynchronizedOutputActive()) {
+                    removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+                    notifyScreenUpdate();
+                    updatedScreen = true;
+                }
+            }
+
+            if (msg.what == MSG_SYNC_OUTPUT_TIMEOUT && mEmulator != null && mEmulator.isSynchronizedOutputActive()) {
+                mEmulator.doDecSetOrReset(false, 2026);
                 notifyScreenUpdate();
+                updatedScreen = true;
+            }
+
+            if (!updatedScreen && mEmulator != null && mEmulator.isSynchronizedOutputActive()) {
+                if (!hasMessages(MSG_SYNC_OUTPUT_TIMEOUT)) {
+                    sendEmptyMessageDelayed(MSG_SYNC_OUTPUT_TIMEOUT, SYNC_OUTPUT_TIMEOUT_MS);
+                }
             }
 
             if (msg.what == MSG_PROCESS_EXITED) {
+                removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
+                if (mEmulator != null && mEmulator.isSynchronizedOutputActive()) {
+                    mEmulator.doDecSetOrReset(false, 2026);
+                }
                 int exitCode = (Integer) msg.obj;
                 cleanupResources(exitCode);
 

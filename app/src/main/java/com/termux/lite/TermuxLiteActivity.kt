@@ -21,17 +21,13 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -39,8 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
@@ -52,12 +46,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,7 +58,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.termux.terminal.TerminalSession
-import com.termux.terminal.TerminalTextUtils
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 import kotlinx.coroutines.launch
@@ -249,10 +240,6 @@ class TermuxLiteActivity : ComponentActivity() {
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastBackHandledAt < 80) return
         lastBackHandledAt = now
-        if (AppState.pendingPaste != null) {
-            AppState.pendingPaste = null
-            return
-        }
         if (AppState.settingsOpen) {
             AppState.settingsOpen = false
             return
@@ -367,12 +354,6 @@ class TermuxLiteActivity : ComponentActivity() {
         Prefs.volumeUpCtrl = enabled
         AppState.volumeUpCtrlEnabled = enabled
         if (!enabled) AppState.volumeCtrl = false
-    }
-
-    fun setConfirmMultilinePaste(enabled: Boolean) {
-        Prefs.confirmMultilinePaste = enabled
-        AppState.confirmMultilinePaste = enabled
-        if (!enabled) AppState.pendingPaste = null
     }
 
     fun setFontSize(size: Int) {
@@ -674,12 +655,6 @@ private class LiteViewClient(
     override fun onEmulatorSet() {
         TermThemes.apply(activity.currentSession(), tv)
     }
-    override fun onPasteText(text: String): Boolean {
-        if (!AppState.confirmMultilinePaste || (!text.contains('\n') && !text.contains('\r'))) {
-            return false
-        }
-        return activity.service?.handlePasteText(activity.currentSession(), text) == true
-    }
     override fun logError(tag: String, message: String) {}
     override fun logWarn(tag: String, message: String) {}
     override fun logInfo(tag: String, message: String) {}
@@ -808,14 +783,12 @@ fun TermuxLiteApp(
                             extraKeys = extraKeys,
                             keepScreenOn = AppState.keepScreenOn,
                             volumeUpCtrl = AppState.volumeUpCtrlEnabled,
-                            confirmMultilinePaste = AppState.confirmMultilinePaste,
                             onTheme = { activity.setTheme(it) },
                             onFontSize = { activity.setFontSize(it) },
                             onFont = { activity.setFont(it) },
                             onExtraKeys = { activity.setExtraKeys(it) },
                             onKeepScreenOn = { activity.setKeepScreenOn(it) },
                             onVolumeUpCtrl = { activity.setVolumeUpCtrl(it) },
-                            onConfirmMultilinePaste = { activity.setConfirmMultilinePaste(it) },
                             onClose = { AppState.settingsOpen = false },
                             onOpenUrl = { activity.openUrl(it) }
                         )
@@ -830,91 +803,8 @@ fun TermuxLiteApp(
                     )
                 }
             }
-            val pending = AppState.pendingPaste
-            if (pending != null) {
-                MultiLinePasteDialog(
-                    theme = theme,
-                    pending = pending,
-                    onKeepLines = { activity.service?.commitPaste(pending.text) },
-                    onSingleLine = {
-                        val single = TerminalTextUtils.joinLinesAsSingleLine(pending.text) ?: pending.text
-                        activity.service?.commitPaste(single)
-                    },
-                    onDismiss = { AppState.pendingPaste = null }
-                )
-            }
         }
     }
-}
-
-@Composable
-private fun MultiLinePasteDialog(
-    theme: TerminalTheme,
-    pending: PendingPaste,
-    onKeepLines: () -> Unit,
-    onSingleLine: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = theme.chromeColor,
-        titleContentColor = theme.fgColor,
-        textContentColor = theme.fgColor,
-        title = {
-            Text(
-                text = "Multi-line paste",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Pasting ${pending.lineCount} lines into terminal:",
-                    color = theme.fgColor.copy(alpha = 0.85f),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp
-                )
-                if (pending.hasUnclosedQuote) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Unclosed quote crosses a line break — Single line recommended.",
-                        color = theme.accentColor,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = pending.preview,
-                    color = theme.fgColor,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(theme.bgColor)
-                        .padding(10.dp)
-                )
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onSingleLine) {
-                    Text("Single line", color = theme.accentColor, fontFamily = FontFamily.Monospace)
-                }
-                TextButton(onClick = onKeepLines) {
-                    Text("Keep lines", color = theme.accentColor, fontFamily = FontFamily.Monospace)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = theme.fgColor.copy(alpha = 0.7f), fontFamily = FontFamily.Monospace)
-            }
-        }
-    )
 }
 
 @Composable

@@ -66,17 +66,6 @@ public interface TerminalViewClient {
     void onEmulatorSet();
 
 
-    /**
-     * Called when multi-line or paste-like text is committed via IME/clipboard.
-     *
-     * @param text The text being pasted.
-     * @return {@code true} if handled by the client, {@code false} for default emulator paste.
-     */
-    default boolean onPasteText(String text) {
-        return false;
-    }
-
-
     void logError(String tag, String message);
 
     void logWarn(String tag, String message);

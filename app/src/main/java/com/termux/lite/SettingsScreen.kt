@@ -43,14 +43,12 @@ fun SettingsScreen(
     extraKeys: Boolean,
     keepScreenOn: Boolean,
     volumeUpCtrl: Boolean,
-    confirmMultilinePaste: Boolean,
     onTheme: (TerminalTheme) -> Unit,
     onFontSize: (Int) -> Unit,
     onFont: (TerminalFont) -> Unit,
     onExtraKeys: (Boolean) -> Unit,
     onKeepScreenOn: (Boolean) -> Unit,
     onVolumeUpCtrl: (Boolean) -> Unit,
-    onConfirmMultilinePaste: (Boolean) -> Unit,
     onClose: () -> Unit,
     onOpenUrl: ((String) -> Unit)? = null
 ) {
@@ -108,7 +106,6 @@ fun SettingsScreen(
             ToggleRow(theme, "Extra keys", extraKeys, onExtraKeys)
             ToggleRow(theme, "Keep screen on", keepScreenOn, onKeepScreenOn)
             ToggleRow(theme, "Volume up as Ctrl", volumeUpCtrl, onVolumeUpCtrl)
-            ToggleRow(theme, "Confirm multi-line paste", confirmMultilinePaste, onConfirmMultilinePaste)
 
             Spacer(modifier = Modifier.height(16.dp))
             SectionTitle(theme, "About")
