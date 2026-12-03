@@ -57,6 +57,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
@@ -500,14 +501,8 @@ class TermuxLiteActivity : ComponentActivity() {
                 AppState.alt = AppState.alt.tap()
             }
             ExtraAction.Keyboard -> toggleKeyboard()
-            ExtraAction.Slash -> {
-                currentSession()?.write("/")
-                AppState.consumeOneShotModifiers()
-            }
-            ExtraAction.Minus -> {
-                currentSession()?.write("-")
-                AppState.consumeOneShotModifiers()
-            }
+            ExtraAction.Slash -> sendChar('/')
+            ExtraAction.Minus -> sendChar('-')
             ExtraAction.CtrlC -> {
                 currentSession()?.write("\u0003")
                 AppState.consumeOneShotModifiers()
@@ -519,6 +514,21 @@ class TermuxLiteActivity : ComponentActivity() {
                 AppState.consumeOneShotModifiers()
             }
         }
+    }
+
+    private fun sendChar(ch: Char) {
+        val current = currentSession() ?: return
+        val tv = terminalView
+        if (tv != null && tv.mTermSession === current) {
+            tv.inputCodePoint(0, ch.code, false, false)
+            return
+        }
+        if (AppState.controlDown() && ch == '/') {
+            current.writeCodePoint(AppState.altDown(), 31)
+        } else {
+            current.writeCodePoint(AppState.altDown(), ch.code)
+        }
+        AppState.consumeOneShotModifiers()
     }
 
     private fun toggleKeyboard() {
@@ -538,19 +548,22 @@ class TermuxLiteActivity : ComponentActivity() {
             service?.closeIfFinished(current)
             return
         }
-        when (code) {
-            KeyEvent.KEYCODE_DPAD_UP -> current.write("\u001b[A")
-            KeyEvent.KEYCODE_DPAD_DOWN -> current.write("\u001b[B")
-            KeyEvent.KEYCODE_DPAD_RIGHT -> current.write("\u001b[C")
-            KeyEvent.KEYCODE_DPAD_LEFT -> current.write("\u001b[D")
-            KeyEvent.KEYCODE_TAB -> current.write("\t")
-            KeyEvent.KEYCODE_ESCAPE -> current.write("\u001b")
-            KeyEvent.KEYCODE_MOVE_HOME -> current.write("\u001b[H")
-            KeyEvent.KEYCODE_MOVE_END -> current.write("\u001b[F")
-            KeyEvent.KEYCODE_PAGE_UP -> current.write("\u001b[5~")
-            KeyEvent.KEYCODE_PAGE_DOWN -> current.write("\u001b[6~")
-            KeyEvent.KEYCODE_FORWARD_DEL -> current.write("\u001b[3~")
+        var keyMod = 0
+        if (AppState.controlDown()) keyMod = keyMod or KeyHandler.KEYMOD_CTRL
+        if (AppState.altDown()) keyMod = keyMod or KeyHandler.KEYMOD_ALT
+        val tv = terminalView
+        val emulator = current.emulator
+        if (tv != null && tv.mTermSession === current && emulator != null) {
+            tv.handleKeyCode(code, keyMod)
+            return
         }
+        val seq = KeyHandler.getCode(
+            code,
+            keyMod,
+            emulator?.isCursorKeysApplicationMode == true,
+            emulator?.isKeypadApplicationMode == true
+        ) ?: return
+        current.write(seq)
     }
 
     companion object {
